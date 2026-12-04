@@ -1,4 +1,3 @@
-import BuildingModules from './components/BuildingModules';
 import useBuildingConstruction from '~/hooks/useBuildingConstruction';
 import { SurfaceTransferIcon } from '~/components/Icons';
 import ResourceRequirement from '~/components/ResourceRequirement';
@@ -99,7 +98,6 @@ const LotInfo = () => {
     <>
       <Scrollable hasTray={reactBool(false)}>
         <LotTitleArea lot={lot} />
-        {lot?.building?.Building?.status === Building.CONSTRUCTION_STATUSES.OPERATIONAL && <BuildingModules key={lot.building.id} building={lot.building} />}
 
         {description && (
           <HudMenuCollapsibleSection titleText="Description">

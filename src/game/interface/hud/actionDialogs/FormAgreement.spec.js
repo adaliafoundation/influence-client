@@ -89,3 +89,15 @@ test('an expired agreement with notice cannot be restored through the extension 
   fireEvent.click(screen.getByRole('button'));
   expect(manager.extendAgreement).not.toHaveBeenCalled();
 });
+
+test.each(['allowed', 'unresolved'])('restoring an existing lease ignores new-lease building eligibility: %s', status => {
+  require('~/hooks/useCrewContext').mockReturnValue({
+    crew: { id: 7, label: Entity.IDS.CREW }, authorize: () => ({ status })
+  });
+  render(<FormAgreement entity={lot} permission={Permission.IDS.USE_LOT} />);
+  const restore = screen.getByRole('button', { name: 'Restore Lease' });
+  expect(restore).toBeEnabled();
+  fireEvent.click(restore);
+  expect(manager.extendAgreement).toHaveBeenCalled();
+  expect(manager.enterAgreement).not.toHaveBeenCalled();
+});

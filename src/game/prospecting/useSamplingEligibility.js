@@ -34,5 +34,5 @@ export default function useSamplingEligibility({ active, asteroidId, originIndex
     return samplingDisabledReason({ hasOriginPermission: true,
       extractors: buildings.flatMap((building) => building.Extractors || []), loading: false });
   }, [origin, targetId, target, targetLoading, training, crew, recheckAuthorization]);
-  return { disabledReason, recheck };
+  return { originAccess, disabledReason, recheck };
 }

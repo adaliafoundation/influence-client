@@ -18,7 +18,7 @@ export const quoteTransactionLogistics = async ({ account, provider, calls, disp
     throw new Error('Inventory handling approval is already included in this transaction.');
   }
   const wrapped = Logistics.getCalls({ dispatcher, calls, maxDelay: Logistics.MAX_FINISH });
-  const [simulation] = await account.simulateTransaction([{ type: 'INVOKE', payload: wrapped }],
+  const { simulated_transactions: [simulation] } = await account.simulateTransaction([{ type: 'INVOKE', payload: wrapped }],
     { skipValidate: true, version: '0x3' });
   const trace = simulation?.transaction_trace?.execute_invocation;
   if (!trace || trace.revert_reason) throw new Error(trace?.revert_reason || 'Unable to quote inventory handling.');
