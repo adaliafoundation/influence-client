@@ -1,5 +1,7 @@
+import { getMockBuildingInventories, getMockShipInventories } from './inventories';
+import { trainingInventoryReservations } from './inventoryReservations';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Building, Deposit, DryDock, Entity, Extractor, Inventory, Lot, Order, Permission, Processor, Product, Ship } from '@influenceth/sdk';
+import { Building, Deposit, DryDock, Entity, Extractor, Inventory, Lot, Order, Permission, Processor, Ship } from '@influenceth/sdk';
 
 import useSimulationState from '~/hooks/useSimulationState';
 import SIMULATION_CONFIG from './simulationConfig';
@@ -9,90 +11,11 @@ import { entitiesCacheKey } from '~/lib/cacheKey';
 import { entityToAgreements } from '~/lib/utils';
 import { statuses as walletBuildingStatuses } from '~/hooks/useWalletBuildings';
 
+export { getMockBuildingInventories } from './inventories';
+
 const mockPermissionComponents = () => ({ Control: null, PublicPolicies: [], WhitelistAgreements: [], WhitelistAccountAgreements: [], PrepaidAgreements: [], ContractAgreements: [] });
 
 const nowSec = () => Math.floor(Date.now() / 1e3);
-
-const contentsObjToArray = (contentsObj) => {
-  return Object.keys(contentsObj || {}).map((product) => ({ product: Number(product), amount: contentsObj[product] }));
-}
-
-export const getMockBuildingInventories = (buildingType, buildingStatus, contentsBySlot = {}) => {
-  const { siteSlot, siteType } = Building.TYPES[buildingType];
-
-  const inv = [];
-  inv.push({
-    slot: siteSlot,
-    inventoryType: siteType,
-    mass: 0,
-    reservedMass: 0,
-    reservedVolume: 0,
-    volume: 0,
-    contents: contentsObjToArray(contentsBySlot?.[siteSlot]),
-    status: buildingStatus === Building.CONSTRUCTION_STATUSES.PLANNED ? Inventory.STATUSES.AVAILABLE : Inventory.STATUSES.UNAVAILABLE
-  });
-  if (buildingType === Building.IDS.WAREHOUSE) {
-    inv.push({
-      slot: 2,
-      inventoryType: Inventory.IDS.WAREHOUSE_PRIMARY,
-      mass: 0,
-      reservedMass: 0,
-      reservedVolume: 0,
-      volume: 0,
-      contents: contentsObjToArray(contentsBySlot?.[2]),
-      status: buildingStatus === Building.CONSTRUCTION_STATUSES.OPERATIONAL ? Inventory.STATUSES.AVAILABLE :  Inventory.STATUSES.UNAVAILABLE
-    });
-  }
-
-  // TODO: it feels inelegant how we are doing this... 
-  return inv.map((i) => {
-    const [mass, volume] = (i.contents || []).reduce((acc, { product, amount }) => {
-      acc[0] += amount * Product.TYPES[product].massPerUnit;
-      acc[1] += amount * Product.TYPES[product].volumePerUnit;
-      return acc;
-    }, [0, 0]);
-    return { ...i, mass, volume }
-  });
-};
-
-const getMockShipInventories = (shipType, contentsBySlot) => {
-  const { cargoSlot, cargoInventoryType, propellantSlot, propellantInventoryType } = Ship.TYPES[shipType];
-  const inv = [];
-  if (cargoSlot && cargoInventoryType) {
-    inv.push({
-      slot: cargoSlot,
-      inventoryType: cargoInventoryType,
-      mass: 0,
-      reservedMass: 0,
-      reservedVolume: 0,
-      volume: 0,
-      contents: contentsObjToArray(contentsBySlot?.[cargoSlot]),
-      status: Inventory.STATUSES.AVAILABLE
-    });
-  }
-  if (propellantSlot && propellantInventoryType) {
-    inv.push({
-      slot: propellantSlot,
-      inventoryType: propellantInventoryType,
-      mass: 0,
-      reservedMass: 0,
-      reservedVolume: 0,
-      volume: 0,
-      contents: contentsObjToArray(contentsBySlot?.[propellantSlot]),
-      status: Inventory.STATUSES.AVAILABLE
-    });
-  }
-
-  // TODO: it feels inelegant how we are doing this... 
-  return inv.map((i) => {
-    const [mass, volume] = (i.contents || []).reduce((acc, { product, amount }) => {
-      acc[0] += amount * Product.TYPES[product].massPerUnit;
-      acc[1] += amount * Product.TYPES[product].volumePerUnit;
-      return acc;
-    }, [0, 0]);
-    return { ...i, mass, volume }
-  });
-}
 
 const MockDataItem = ({ overwrite }) => {
   const queryClient = useQueryClient();
@@ -144,6 +67,10 @@ const MockDataManager = () => {
     const myCrewEntity = Entity.formatEntity({ id: SIMULATION_CONFIG.crewId, label: Entity.IDS.CREW });
 
     const configs = [];
+
+    for (const delivery of simulation.moduleDeliveries || []) {
+      configs.push({ queryKey: ['entity', Entity.IDS.DELIVERY, delivery.id], transformer: () => delivery });
+    }
 
     // sway balance
     configs.push({
@@ -198,11 +125,14 @@ const MockDataManager = () => {
           depositId,
           depositYield,
           depositYieldRemaining,
+          depositResource,
+          prospectingClaim,
           entityName,
           leaseRate,
           leaseTerm,
           inventoryContents,
           shipId,
+          shipType = Ship.IDS.LIGHT_TRANSPORT,
           shipIsInFlight,
           shipIsUndocked,
         } = simulation.lots[lotId];
@@ -260,7 +190,7 @@ const MockDataManager = () => {
             },
             ...mockPermissionComponents(),
             Control: { controller: myCrewEntity },
-            Inventories: getMockBuildingInventories(buildingType, buildingStatus, inventoryContents),
+            Inventories: getMockBuildingInventories(buildingType, buildingStatus, inventoryContents, simulation.lots[lotId].moduleLayout),
             Location: {
               location: lotEntity,
               locations: [lotEntity, asteroidEntity]
@@ -318,6 +248,25 @@ const MockDataManager = () => {
               break;
           }
 
+          Object.values(simulation.lots[lotId].extractionJobs || {}).forEach(job => {
+            building.Extractors = (building.Extractors || []).filter(extractor => extractor.slot !== job.slot);
+            building.Extractors.push(job);
+          });
+          Object.values(simulation.lots[lotId].processJobs || {}).forEach(job => {
+            building.Processors ||= [];
+            building.Processors = building.Processors.filter(processor => processor.slot !== job.slot);
+            building.Processors.push(job);
+          });
+          Object.values(simulation.lots[lotId].assemblyJobs || {}).forEach(job => {
+            building.DryDocks = (building.DryDocks || []).filter(dock => dock.slot !== job.slot);
+            building.DryDocks.push(job);
+            configs.push({ queryKey: ['entity', Entity.IDS.SHIP, job.outputShip.id], transformer: () => ({
+              ...Entity.formatEntity(job.outputShip), ...mockPermissionComponents(), Control: { controller: myCrewEntity },
+              Ship: { shipType: job.shipType, status: Ship.STATUSES.UNDER_CONSTRUCTION },
+              Location: { location: Entity.formatEntity(building), locations: [Entity.formatEntity(building), lotEntity, asteroidEntity] }
+            }) });
+          });
+          Object.assign(building, trainingInventoryReservations(simulation, building));
           simulatedBuildings.push(building);
 
           // building entity
@@ -332,7 +281,7 @@ const MockDataManager = () => {
           deposit = {
             ...Entity.formatEntity({ id: depositId, label: Entity.IDS.DEPOSIT }),
             Deposit: {
-              resource: SIMULATION_CONFIG.resourceId,
+              resource: depositResource || SIMULATION_CONFIG.resourceId,
               initialYield: depositYield,
               remainingYield: depositYieldRemaining,
               finishTime: nowSec() - 100,
@@ -344,6 +293,7 @@ const MockDataManager = () => {
                 : Deposit.STATUSES.SAMPLING
               )
             },
+            ...(prospectingClaim ? { Claim: prospectingClaim } : {}),
             ...mockPermissionComponents(),
             Control: { controller: myCrewEntity },
             Location: {
@@ -364,7 +314,7 @@ const MockDataManager = () => {
             ...Entity.formatEntity({ id: shipId, label: Entity.IDS.SHIP }),
             ...mockPermissionComponents(),
             Control: { controller: myCrewEntity },
-            Inventories: getMockShipInventories(Ship.IDS.LIGHT_TRANSPORT, inventoryContents),
+            Inventories: getMockShipInventories(shipType, inventoryContents),
             Location: (
               shipIsInFlight
               ? {
@@ -395,7 +345,7 @@ const MockDataManager = () => {
             Ship: {
               emergencyAt: 0,
               readyAt: nowSec() - 100,
-              shipType: Ship.IDS.LIGHT_TRANSPORT,
+              shipType,
               status: Ship.STATUSES.AVAILABLE,
               transitArrival: shipIsInFlight ? nowSec() + 86400 : 0,
               transitDeparture: shipIsInFlight ? nowSec() - 100 : 0,
@@ -405,10 +355,11 @@ const MockDataManager = () => {
             },
             Station: {
               population: simulation.crewLocation?.[0]?.label === Entity.IDS.SHIP ? 5 : 0,
-              stationType: Ship.TYPES[Ship.IDS.LIGHT_TRANSPORT].stationType
+              stationType: Ship.TYPES[shipType].stationType
             },
           };
 
+          Object.assign(ship, trainingInventoryReservations(simulation, ship));
           simulatedShips.push(ship);
 
           configs.push({
@@ -452,6 +403,20 @@ const MockDataManager = () => {
         queryKey: entitiesCacheKey(Entity.IDS.SHIP, { owner: SIMULATION_CONFIG.accountAddress, controllerId: controllerIds }),
         transformer: (data) => simulatedShips,
       });
+
+      ['Building', 'Dock', 'Station', 'Exchange', 'Inventories'].forEach(component => {
+        configs.push({ queryKey: [...entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: SIMULATION_CONFIG.asteroidId,
+          hasComponent: component, status: Building.CONSTRUCTION_STATUSES.OPERATIONAL }), 'simulation'],
+          transformer: () => simulatedBuildings.filter(building => !!building[component]
+            && building.Building.status === Building.CONSTRUCTION_STATUSES.OPERATIONAL) });
+      });
+
+      configs.push(
+        { queryKey: [...entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: SIMULATION_CONFIG.asteroidId, hasComponent: 'Inventories' }), 'simulation'],
+          transformer: () => simulatedBuildings },
+        { queryKey: [...entitiesCacheKey(Entity.IDS.SHIP, { asteroidId: SIMULATION_CONFIG.asteroidId, hasComponent: 'Inventories', isOnSurface: true, status: Ship.STATUSES.AVAILABLE }), 'simulation'],
+          transformer: () => simulatedShips }
+      );
 
       // crew accessible inventories
       const invKeyObj = {

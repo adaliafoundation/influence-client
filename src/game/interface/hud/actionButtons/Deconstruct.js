@@ -1,3 +1,8 @@
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getDemolitionModuleRestriction } from '~/lib/moduleRemoval';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import useBlockTime from '~/hooks/useBlockTime';
+import { hasInventoryObligations, hasOpenBuyOrders } from '~/lib/inventoryLogistics';
 import { useCallback, useMemo } from 'react';
 import { Inventory } from '@influenceth/sdk';
 
@@ -17,13 +22,19 @@ const isVisible = ({ crewControls, constructionStatus, building, ship }) => {
 };
 
 const Deconstruct = ({ asteroid, crew, lot, onSetAction, _disabled }) => {
+  const modules = useBuildingModules(lot?.building);
+  const moduleRestriction = getDemolitionModuleRestriction(modules);
   const { constructionStatus } = useConstructionManager(lot?.id);
 
   const handleClick = useCallback(() => {
     onSetAction('DECONSTRUCT');
   }, [onSetAction]);
 
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
+
   const disabledReason = useMemo(() => {
+    if (moduleRestriction) return moduleRestriction;
     if (_disabled) return 'loading...';
 
     if (
@@ -38,8 +49,10 @@ const Deconstruct = ({ asteroid, crew, lot, onSetAction, _disabled }) => {
       || (lot?.building?.DryDocks || []).find((e) => e.status > 0)
     ) return 'in operation';
 
-    if ((lot?.building?.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE && i.reservedMass > 0)) {
-      return 'pending deliveries';
+    if (inventoryV2 && hasOpenBuyOrders(lot?.building)) return 'cancel open buy orders';
+
+    if ((lot?.building?.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE && hasInventoryObligations(i, blockTime, inventoryV2))) {
+      return 'pending inventory obligations';
     }
 
     if (constructionStatus === 'OPERATIONAL') {
@@ -47,7 +60,7 @@ const Deconstruct = ({ asteroid, crew, lot, onSetAction, _disabled }) => {
     }
 
     return null;
-  }, [asteroid, crew, lot?.building]);
+  }, [moduleRestriction, asteroid, crew, lot?.building, blockTime, inventoryV2]);
 
   return (
     <ActionButton

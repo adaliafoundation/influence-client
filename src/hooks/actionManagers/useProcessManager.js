@@ -1,5 +1,6 @@
+import { processSources, recipeInputs } from '~/lib/processSources';
 import { useCallback, useContext, useMemo } from 'react';
-import { Entity, Processor } from '@influenceth/sdk';
+import { Entity, Process, Processor } from '@influenceth/sdk';
 
 import ChainTransactionContext from '~/contexts/ChainTransactionContext';
 import useBlockTime from '~/hooks/useBlockTime';
@@ -50,8 +51,9 @@ const useProcessManager = (lotId, slot) => {
       ));
       if (actionItem) {
         current._cachedData = actionItem.data;
-        current.origin = actionItem.event.returnValues.origin;
-        current.originSlot = actionItem.event.returnValues.originSlot;
+        current.sources = actionItem.event.returnValues.sources;
+        current.origin = actionItem.event.returnValues.sources?.[0]?.inventory || actionItem.event.returnValues.origin;
+        current.originSlot = actionItem.event.returnValues.sources?.[0]?.slot || actionItem.event.returnValues.originSlot;
         current.startTime = actionItem._startTime || actionItem.event.timestamp;
         current._isAccessible = !!crew;
       }
@@ -77,8 +79,9 @@ const useProcessManager = (lotId, slot) => {
       if (startTx) {
         current.destination = startTx.vars.destination;
         current.destinationSlot = startTx.vars.destination_slot;
-        current.origin = startTx.vars.origin;
-        current.originSlot = startTx.vars.origin_slot;
+        current.sources = startTx.vars.sources;
+        current.origin = startTx.vars.sources?.[0]?.inventory || startTx.vars.origin;
+        current.originSlot = startTx.vars.sources?.[0]?.slot || startTx.vars.origin_slot;
         current.primaryOutputId = startTx.vars.target_output;
         current.processId = startTx.vars.process;
         current.recipeTally = startTx.vars.recipes;
@@ -95,7 +98,7 @@ const useProcessManager = (lotId, slot) => {
     ];
   }, [actionItems, blockTime, crew?.id, crewCan, getPendingTx, getStatus, payload, processor?.status]);
 
-  const startProcess = useCallback(({ processId, primaryOutputId, recipeTally, origin, originSlot, destination, destinationSlot, leaseDetails }) => {
+  const startProcess = useCallback(({ processId, primaryOutputId, recipeTally, sources, origin, originSlot, destination, destinationSlot, leaseDetails }) => {
     return execute(
       leaseDetails ? 'LeaseAndProcessProductsStart' : 'ProcessProductsStart',
       {
@@ -103,8 +106,7 @@ const useProcessManager = (lotId, slot) => {
         process: processId,
         target_output: primaryOutputId,
         recipes: recipeTally,
-        origin: { id: origin.id, label: origin.label },
-        origin_slot: originSlot,
+        sources: processSources({ sources, origin, originSlot, requirements: recipeInputs(Process.TYPES[processId].inputs, recipeTally) }),
         destination: { id: destination.id, label: destination.label },
         destination_slot: destinationSlot,
         lease: leaseDetails

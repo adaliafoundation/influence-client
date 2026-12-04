@@ -1,3 +1,5 @@
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getDemolitionModuleRestriction } from '~/lib/moduleRemoval';
 import { useEffect, useMemo } from 'react';
 import { Building, Crewmate, Inventory, Lot } from '@influenceth/sdk';
 
@@ -14,6 +16,8 @@ import actionStage from '~/lib/actionStages';
 import { getTripDetails } from './components';
 
 const Deconstruct = ({ asteroid, lot, constructionManager, stage, ...props }) => {
+  const modules = useBuildingModules(lot?.building);
+  const moduleRestriction = getDemolitionModuleRestriction(modules);
   const { crew } = useCrewContext();
   const { deconstruct } = constructionManager;
 
@@ -70,11 +74,11 @@ const Deconstruct = ({ asteroid, lot, constructionManager, stage, ...props }) =>
 
   const itemsReturned = useMemo(() => {
     if (!lot?.building) return [];
-    return getBuildingRequirements(lot?.building).map((item) => ({
-      ...item,
-      totalRequired: Math.floor((1 - deconstructionPenalty) * item.totalRequired)
+    const site = lot.building.Inventories?.find(inventory => Inventory.TYPES[inventory.inventoryType]?.category === Inventory.CATEGORIES.SITE);
+    return (site?.contents || []).map(item => ({
+      i: String(item.product), totalRequired: Math.floor((1 - deconstructionPenalty) * item.amount)
     }));
-  }, [lot?.building]);
+  }, [lot?.building, deconstructionPenalty]);
 
   return (
     <>
@@ -117,7 +121,9 @@ const Deconstruct = ({ asteroid, lot, constructionManager, stage, ...props }) =>
         />
       </ActionDialogBody>
 
+      {moduleRestriction && <p role="status">{moduleRestriction}</p>}
       <ActionDialogFooter
+        disabled={!!moduleRestriction}
         crewAvailableTime={crewTimeRequirement}
         goLabel="Deconstruct"
         onGo={deconstruct}

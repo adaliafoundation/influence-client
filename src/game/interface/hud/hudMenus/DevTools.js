@@ -1,3 +1,6 @@
+import { moduleLessonLots, prospectingLessonLots, productionLessonLots, inventoryLessonLots } from '~/simulation/moduleLessonFixture';
+import useSession from '~/hooks/useSession';
+import useSimulationState from '~/hooks/useSimulationState';
 import { features } from '~/appConfig/features';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
@@ -79,6 +82,9 @@ const CheckboxRow = styled.div`
 const reader = new FileReader();
 
 const DevTools = () => {
+  const { accountAddress } = useSession(false);
+  const simulation = useSimulationState();
+  const dispatchSimulationState = useStore(s => s.dispatchSimulationState);
   const { assetType, overrides, ...setters } = useContext(DevToolContext);
 
   const [, settings] = useMemo(() => {
@@ -228,6 +234,34 @@ const DevTools = () => {
   if (!appConfig.get('App.enableDevTools') || resetting) return null;
   return (
     <Scrollable>
+      {appConfig.get('App.deployment') === 'prerelease' && (
+        <HudMenuCollapsibleSection titleText="Test Session">
+          <InnerSection>
+            <Button disabled={!!accountAddress} onClick={() => dispatchSimulationReset(true)}>
+              Start Mock Session
+            </Button>
+            {[
+              ['Inventory', 'inventory', 'inventory-transfer', inventoryLessonLots],
+              ['Module', 'modules', 'modules-install', moduleLessonLots],
+              ['Prospecting', 'prospecting', 'prospecting', prospectingLessonLots],
+              ['Production', 'production', 'production-supplies', productionLessonLots],
+              ['Ship Assembly', 'assembly', 'assembly-supplies', productionLessonLots]
+            ].map(([label, featureLesson, requestedLesson, createLots]) => (
+              <Button key={featureLesson} disabled={!simulation?.crewmate || !!accountAddress} onClick={() => {
+                const lesson = { lots: createLots(), moduleDeliveries: [], actionItems: [], timeOffset: 0,
+                  moduleDeliveryNonce: 0, crewReadyAt: 0, taskReadyAt: 0, shipNonce: 0,
+                  featureLessonComplete: false, featureLesson, requestedLesson };
+                Object.entries(lesson).forEach(([key, value]) => dispatchSimulationState(key, value));
+                dispatchLauncherPage(null);
+              }}>Start {label} Lesson</Button>
+            ))}
+            <Button disabled={!simulation || !(simulation.crewReadyAt || simulation.taskReadyAt)}
+              onClick={() => dispatchSimulationState('canFastForward', true)}>
+              Skip Waits
+            </Button>
+          </InnerSection>
+        </HudMenuCollapsibleSection>
+      )}
       <HudMenuCollapsibleSection titleText="App">
         <InnerSection>
           <Button onClick={setters.onShowVersionUpdateDebug}>

@@ -1,6 +1,7 @@
+import { getDockCapacity } from '~/lib/buildingCapabilities';
 import { useCallback, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Dock, Ship } from '@influenceth/sdk';
+import { Ship } from '@influenceth/sdk';
 
 import ClipCorner from '~/components/ClipCorner';
 import { MagnifyingIcon, MyAssetIcon } from '~/components/Icons';
@@ -87,7 +88,7 @@ const DockDetails = ({ onClose }) => {
   }, [lot?.ships, nameFilter]);
 
   const barColor = theme.colors.main;
-  const dockCapacity = Dock.TYPES[lot?.building?.Dock?.dockType]?.cap || 0;
+  const dockCapacity = getDockCapacity(lot?.building);
   return (
     <Wrapper>
       <div style={{ padding: '12px 0', borderBottom: '1px solid #333', marginBottom: 12 }}>

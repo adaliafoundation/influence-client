@@ -11,10 +11,10 @@ export const ActionAuthorizationProvider = ({ children, asteroid, lot, ship, sim
     dialogProps?.origin, dialogProps?.destination, dialogProps?.entity]
     .filter(entity => entity?.id && entity?.label).map(({ id, label }) => ({ id, label })));
   const targets = useMemo(() => JSON.parse(targetKey), [targetKey]);
+  const isSimulation = !!simulation;
   const lotId = lot?.id;
   const shipId = ship?.id;
   const refresh = useCallback(async () => {
-    if (simulation) return { status: 'allowed' };
     const eligibilityQueries = queryClient.getQueryCache().findAll({ type: 'active', predicate: query => (
       (query.queryKey[0] === 'planningEligibility' && Number(query.queryKey[1]) === Number(lotId))
       || (query.queryKey[0] === 'shipEjectionEligibility' && Number(query.queryKey[1]) === Number(shipId))
@@ -25,8 +25,8 @@ export const ActionAuthorizationProvider = ({ children, asteroid, lot, ship, sim
       await queryClient.fetchQuery({ queryKey: query.queryKey, queryFn: query.meta.recheck, meta: query.meta, staleTime: 0, retry: false });
     }));
     return refreshAuthorization(targets);
-  }, [refreshAuthorization, queryClient, targets, lotId, shipId, simulation]);
-  return <ActionAuthorizationContext.Provider value={refresh}>{children}</ActionAuthorizationContext.Provider>;
+  }, [refreshAuthorization, queryClient, targets, lotId, shipId]);
+  return <ActionAuthorizationContext.Provider value={isSimulation ? undefined : refresh}>{children}</ActionAuthorizationContext.Provider>;
 };
 
 export default ActionAuthorizationContext;

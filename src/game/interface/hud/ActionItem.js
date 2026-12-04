@@ -207,6 +207,7 @@ const ActionItem = ({ data, getActivityConfig }) => {
 
   const createAlert = useStore(s => s.dispatchAlertLogged);
   const resourceMap = useStore(s => s.asteroids.resourceMap);
+  const dispatchHudMenuOpened = useStore(s => s.dispatchHudMenuOpened);
   const dispatchActionDialog = useStore(s => s.dispatchActionDialog);
   const dispatchToggleHideActionItem = useStore(s => s.dispatchToggleHideActionItem);
   const dispatchLauncherPage = useStore(s => s.dispatchLauncherPage);
@@ -239,6 +240,7 @@ const ActionItem = ({ data, getActivityConfig }) => {
       setTimeout(() => {
         item.onClick({
           openDialog: (dialog, vars) => dispatchActionDialog(dialog, { asteroidId: item.asteroidId, lotId: item.lotId, ...vars }),
+          openHudMenu: dispatchHudMenuOpened,
           openLauncher: (launcherPage) => dispatchLauncherPage(launcherPage),
           history
         });

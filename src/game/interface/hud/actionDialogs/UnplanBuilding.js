@@ -1,3 +1,6 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import useBlockTime from '~/hooks/useBlockTime';
+import { hasInventoryObligations } from '~/lib/inventoryLogistics';
 import { useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { Building, Inventory } from '@influenceth/sdk';
@@ -40,10 +43,13 @@ const UnplanBuilding = ({ asteroid, lot, constructionManager, stage, ...props })
   const { currentConstructionAction, unplanConstruction } = useConstructionManager(lot?.id);
   const { crew } = useCrewContext();
 
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
+
   const siteEmpty = useMemo(() => {
     const inv = (lot?.building?.Inventories || []).find((i) => Inventory.TYPES[i.inventoryType].category === Inventory.CATEGORIES.SITE);
-    return ((inv?.mass + inv?.reservedMass) === 0);
-  }, [lot?.building]);
+    return !!inv && !inv.mass && !hasInventoryObligations(inv, blockTime, inventoryV2);
+  }, [lot?.building, blockTime, inventoryV2]);
 
   const buildingType = currentConstructionAction?.buildingType || 0;
 

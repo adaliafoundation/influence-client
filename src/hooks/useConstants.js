@@ -12,6 +12,9 @@ const parseAs = {
   // ASTEROID_MERKLE_ROOT: null,
   // ASTEROID_SALE_LIMIT: null,
   CREW_SCHEDULE_BUFFER: parseInt,
+  BUILDING_MODULES_ENABLED: value => BigInt(value) === 1n,
+  INVENTORY_V2_ENABLED: value => BigInt(value) === 1n,
+  INVENTORY_V2_DELIVERY_CUTOVER: BigInt,
   // LAUNCH_TIME: null,
   // SOFT_LAUNCH_TIME: null,
   TIME_ACCELERATION: parseInt,
@@ -24,7 +27,8 @@ const useConstants = (constantOrConstants) => {
       const isArr = Array.isArray(constantOrConstants);
       const c = await api.getConstants(isArr ? constantOrConstants : [constantOrConstants]);
       Object.keys(c).forEach((k) => c[k] = parseAs[k] ? parseAs[k](c[k]) : c[k]);
-      return isArr ? c : c[constantOrConstants];
+      // An unregistered constant is absent, not an invalid query response.
+      return isArr ? c : (c[constantOrConstants] ?? null);
     },
     enabled: !!constantOrConstants
   });

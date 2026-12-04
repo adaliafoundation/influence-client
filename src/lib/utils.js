@@ -1,3 +1,5 @@
+import { getStationEfficiency } from './buildingCapabilities';
+import { getEffectiveLastFed } from './inventoryLogistics';
 import esb from 'elastic-builder';
 import { Crew, Entity, Lot, Order, Permission, Processor, Time } from '@influenceth/sdk';
 import { shortString } from 'starknet';
@@ -122,15 +124,21 @@ export const ucfirst = (str) => {
 export const getCrewAbilityBonuses = (abilityIdOrAbilityIds, crew) => {
   if (!crew) return {};
   const isMultiple = Array.isArray(abilityIdOrAbilityIds);
+  const now = crew._now || Date.now() / 1000;
   const timeSinceFed = Math.max(
     0,
     Time.toGameDuration(
-      (crew._now || (Date.now() / 1000)) - (crew.Crew?.lastFed || 0),
+      now - getEffectiveLastFed(crew, now),
       crew._timeAcceleration
     )
   );
   const bonuses = (isMultiple ? abilityIdOrAbilityIds : [abilityIdOrAbilityIds]).reduce((acc, abilityId) => {
     acc[abilityId] = Crew.getAbilityBonus(abilityId, crew._crewmates, crew._station, timeSinceFed);
+    if (crew._stationLimits && acc[abilityId].stationMultiplier !== undefined) {
+      const bonus = acc[abilityId];
+      bonus.stationMultiplier = getStationEfficiency(crew._station, crew._stationLimits);
+      bonus.totalBonus = bonus.crewmatesMultiplier * bonus.stationMultiplier * bonus.foodMultiplier;
+    }
     return acc;
   }, {});
   return isMultiple ? bonuses : bonuses[abilityIdOrAbilityIds];

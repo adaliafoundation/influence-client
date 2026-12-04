@@ -1,3 +1,5 @@
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import { recheckActingCrew as checkActingCrew } from '~/lib/actingCrewAuthorization';
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -173,7 +175,7 @@ export function CrewProvider({ children }) {
     if (!crewsAndCrewmatesReady || !rawCrews) return [];
     return crewsWithCrewmates.map((rawCrew) => {
       // Hydration must not mutate query data or reuse a previous crew snapshot.
-      const c = { ...rawCrew, Crew: { ...rawCrew.Crew } };
+      const c = { ...rawCrew, Crew: { ...rawCrew.Crew }, _now: blockTime };
       if (!!crewmateMap) {
         // TODO: should all `notFurtherModified` bonuses be calculated just once here (instead of everywhere else)
 
@@ -227,6 +229,8 @@ export function CrewProvider({ children }) {
 
   // hydrate crew location so can attach station to crew
   const { data: selectedCrewLocation } = useEntity(selectedCrew ? { ...selectedCrew.Location.location } : undefined);
+
+  const stationModules = useBuildingModules(selectedCrewLocation);
 
   const [actionTypeTriggered, setActionTypeTriggered] = useState(false);
   const checkedRandomEventKey = useRef();
@@ -293,11 +297,12 @@ export function CrewProvider({ children }) {
       _actionTypeTriggered: actionTypeTriggered,
       _ready: selectedCrew?._ready && !actionTypeTriggered,
       _station: selectedCrewLocation?.Station || {},
+      _stationLimits: withBuildingCapabilities(selectedCrewLocation, stationModules.data)?._capabilities?.station,
       _scheduleBuffer: parseInt(CREW_SCHEDULE_BUFFER),
       _siblingCrewIds: (accountCrewIds || []).filter((id) => id !== selectedCrew.id),
       _timeAcceleration: parseInt(TIME_ACCELERATION), // (attach to crew for easy use in bonus calcs)
     }
-  }, [accountCrewIds, actionTypeTriggered, selectedCrew, selectedCrewLocation, CREW_SCHEDULE_BUFFER, TIME_ACCELERATION]);
+  }, [accountCrewIds, actionTypeTriggered, selectedCrew, selectedCrewLocation, stationModules.data, CREW_SCHEDULE_BUFFER, TIME_ACCELERATION]);
 
   // return all pending transactions that are specific to this crew AND those that are not specific to any crew
   const pendingTransactions = useMemo(() => {
@@ -308,7 +313,7 @@ export function CrewProvider({ children }) {
   }, [allPendingTransactions, selectedCrew?.id])
 
   const refreshReadyAt = useCallback(async () => {
-    const updatedCrew = await api.getEntityById({ label: Entity.IDS.CREW, id: selectedCrewId, components: ['Crew'] });
+    const updatedCrew = await api.getEntityById({ label: Entity.IDS.CREW, id: selectedCrewId, components: ['Crew', 'PendingFood'] });
     if (updatedCrew) {
       queryClient.setQueryData(
         entitiesCacheKey(Entity.IDS.CREW, { owner: accountAddress }),
@@ -317,6 +322,7 @@ export function CrewProvider({ children }) {
             if (c.id === updatedCrew.id) {
               return {
                 ...c,
+                PendingFood: updatedCrew.PendingFood,
                 Crew: {
                   ...c.Crew,
                   actionRound: updatedCrew.Crew.actionRound,

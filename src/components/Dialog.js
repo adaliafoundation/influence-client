@@ -1,3 +1,4 @@
+import useStore from '~/hooks/useStore';
 import React, { useLayoutEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import styled, { keyframes } from 'styled-components';
@@ -51,6 +52,11 @@ const Modal = styled.div`
 
 const Dialog = ({ children, blocking = false, 'aria-label': ariaLabel, dialogCss, dialogStyle = {}, ...props }) => {
   const ref = useRef();
+  const dialogMounted = useStore(s => s.dispatchDialogMounted);
+  useLayoutEffect(() => {
+    dialogMounted(1);
+    return () => dialogMounted(-1);
+  }, [dialogMounted]);
   useLayoutEffect(() => {
     if (!blocking) return;
     const dialog = ref.current;
@@ -69,7 +75,7 @@ const Dialog = ({ children, blocking = false, 'aria-label': ariaLabel, dialogCss
     </BlockingBackdrop>,
     document.body
   );
-  return <Backdrop aria-label={ariaLabel} {...props}>{content}</Backdrop>;
+  return createPortal(<Backdrop aria-label={ariaLabel} {...props}>{content}</Backdrop>, document.body);
 };
 
 export default Dialog;

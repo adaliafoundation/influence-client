@@ -1,3 +1,5 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getShipMovementDisabledReason } from '~/lib/inventoryLogistics';
 import { useCallback, useMemo } from 'react';
 import { Entity } from '@influenceth/sdk';
 
@@ -18,6 +20,7 @@ const isVisible = ({ crew, ship }) => {
 };
 
 const LaunchShip = ({ asteroid, blockTime, lot, onSetAction, _disabled, simulation, simulationActions, ...props }) => {
+  const inventoryV2 = useInventoryV2();
   const { crew } = useCrewContext();
   const setCoachmarkRef = useCoachmarkRefSetter();
 
@@ -36,6 +39,8 @@ const LaunchShip = ({ asteroid, blockTime, lot, onSetAction, _disabled, simulati
 
   const disabledReason = useMemo(() => {
     if (_disabled) return 'loading...';
+    const storageReason = getShipMovementDisabledReason(ship, crew?._inventoryBonuses, blockTime, inventoryV2);
+    if (storageReason) return storageReason;
     if (ship?.id !== crewedShip?.id) return 'ship is not crewed';
     if (!shipReady) return 'ship is busy';
 
@@ -50,7 +55,7 @@ const LaunchShip = ({ asteroid, blockTime, lot, onSetAction, _disabled, simulati
     }
 
     return getCrewDisabledReason({ asteroid, crew, isAllowedInSimulation: simulationActions.includes('LaunchShip') });
-  }, [_disabled, blockTime, crew, crewedShip, currentDeliveries, ship, shipCrews, shipReady, simulationActions]);
+  }, [_disabled, blockTime, crew, crewedShip, currentDeliveries, ship, shipCrews, shipReady, simulationActions, inventoryV2]);
 
   return (
     <ActionButton

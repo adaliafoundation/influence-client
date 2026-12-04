@@ -2,6 +2,7 @@ import { inventoryCandidateQuery } from './inventoryCandidates';
 import { collectInventoryCandidates } from './authorizationData';
 import { missionBindingUrl } from './missionBindings';
 import axios from 'axios';
+import { withInventoryLogistics } from './inventoryLogistics';
 import { checkMaintenance } from './maintenance';
 import { Address, Asteroid, Building, Deposit, Entity, Inventory, Order, Ship } from '@influenceth/sdk';
 import esb from 'elastic-builder';
@@ -51,7 +52,7 @@ const parseBlockHeader = (value) => {
 // };
 
 const formatESEntityData = (responseData) => {
-  return responseData?.hits?.hits?.map((h) => h._source) || [];
+  return responseData?.hits?.hits?.map((h) => withInventoryLogistics(h._source)) || [];
 }
 
 const buildQuery = (queryObj) => {
@@ -83,7 +84,7 @@ const getEntities = async ({ ids, match, label, components }) => {
   }
 
   const response = await instance.get(`/${apiVersion}/entities?${buildQuery(query)}`);
-  return response.data;
+  return response.data.map(withInventoryLogistics);
 };
 
 const getBridgeWalletAssets = async ({ address, chain, label }) => {
@@ -105,6 +106,11 @@ const api = {
 
   getColonizationMissions: async (asteroidId) => {
     const response = await instance.get(`/${apiVersion}/missions/colonization/${encodeURIComponent(asteroidId)}`);
+    return response.data;
+  },
+
+  getProspectingCampaigns: async (params) => {
+    const response = await instance.get(`/${apiVersion}/prospecting/campaigns`, { params });
     return response.data;
   },
 
@@ -353,13 +359,23 @@ const api = {
     const queryBuilder = esb.boolQuery();
 
     if (destination) {
-      queryBuilder.filter(esb.termQuery('Delivery.dest.uuid', safeEntityId(destination)?.uuid));
+      queryBuilder.filter(esb.boolQuery().should([
+        esb.boolQuery().mustNot(esb.termQuery('Delivery.status', 5))
+          .filter(esb.termQuery('Delivery.dest.uuid', safeEntityId(destination)?.uuid)),
+        esb.boolQuery().filter(esb.termQuery('Delivery.status', 5))
+          .filter(esb.termQuery('Delivery.origin.uuid', safeEntityId(destination)?.uuid))
+      ]).minimumShouldMatch(1));
     }
     if (origin) {
-      queryBuilder.filter(esb.termQuery('Delivery.origin.uuid', safeEntityId(origin)?.uuid));
+      queryBuilder.filter(esb.boolQuery().should([
+        esb.boolQuery().mustNot(esb.termQuery('Delivery.status', 5))
+          .filter(esb.termQuery('Delivery.origin.uuid', safeEntityId(origin)?.uuid)),
+        esb.boolQuery().filter(esb.termQuery('Delivery.status', 5))
+          .filter(esb.termQuery('Delivery.dest.uuid', safeEntityId(origin)?.uuid))
+      ]).minimumShouldMatch(1));
     }
     if (statuses) {
-      queryBuilder.filter(esb.termsQuery('Delivery.status', statuses));
+      queryBuilder.filter(esb.termsQuery('Delivery.status', Array.isArray(statuses) ? statuses : [statuses]));
     };
 
     const q = esb.requestBodySearch();

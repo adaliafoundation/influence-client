@@ -1,3 +1,8 @@
+import useSourceArrivals from '~/hooks/useSourceArrivals';
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getAssemblyTimes, getModuleStartRestriction } from '~/lib/moduleProduction';
+import MaterialSources, { useMaterialSources } from '~/components/MaterialSources';
+import { recipeInputs } from '~/lib/processSources';
 import useProductionAuthorization from '~/hooks/useProductionAuthorization';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Building, Crewmate, Entity, Lot, Permission, Product, Ship, Time } from '@influenceth/sdk';
@@ -36,18 +41,23 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
 
   const crew = useActionCrew(currentAssembly);
   const blockTime = useBlockTime();
+  const modules = useBuildingModules(lot?.building);
+  const moduleRestriction = getModuleStartRestriction(modules);
   const { crewAuthorization, authorize, crew: selectedCrew } = useCrewContext();
 
   const { data: buildingOwner } = useCrew(lot?.building?.Control?.controller?.id);
 
-  const [selectedOrigin, setSelectedOrigin] = useState(currentAssembly ? { ...currentAssembly?.origin, slot: currentAssembly?.originSlot } : undefined);
+  const [selectedOrigins, setSelectedOrigins] = useState(() => currentAssembly?.sources?.map(source => ({ ...source.inventory, slot: source.slot }))
+    || (currentAssembly?.origin ? [{ ...currentAssembly.origin, slot: currentAssembly.originSlot }] : []));
+  const selectedOrigin = selectedOrigins[0];
+  const setSelectedOrigin = selection => setSelectedOrigins(selection ? [selection] : []);
   const { data: origin } = useEntity(selectedOrigin);
   const originLotId = useMemo(() => origin && locationsArrToObj(origin?.Location?.locations || []).lotId, [origin]);
   const originLotIndex = useMemo(() => Lot.toIndex(originLotId), [originLotId]);
   const { data: originLot } = useLot(originLotId);
   const originSlot = selectedOrigin?.slot;
   // TODO: is both below and above needed? just using below in other Process action dialogs...
-  const originInventory = useMemo(() => (origin?.Inventories || []).find((i) => i.slot === selectedOrigin?.slot), [origin, selectedOrigin?.slot]);
+
 
   const { data: currentDestinationEntity } = useEntity(currentAssembly?.destination ? { ...currentAssembly.destination } : undefined);
   const [selectedDestinationIndex, setSelectedDestinationIndex] = useState();
@@ -77,6 +87,17 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
   //  or at least re-eval which inputs are available in grid
 
   const process = shipType && shipContructionProcesses.find((p) => p.i === shipType);
+  const requirements = process && amount > 0 ? recipeInputs(process.inputs, amount) : [];
+  const supplies = useMaterialSources(requirements, selectedOrigins);
+  const suppliedContents = new Map();
+  supplies.entities.forEach((entity, index) => {
+    entity?.Inventories?.find(inventory => inventory.slot === selectedOrigins[index].slot)?.contents?.forEach(item => {
+      suppliedContents.set(item.product, (suppliedContents.get(item.product) || 0) + item.amount);
+    });
+  });
+  const originInventory = selectedOrigins.length ? { slot: selectedOrigin.slot,
+    contents: [...suppliedContents].map(([product, amount]) => ({ product, amount })) } : null;
+
   const shipConfig = shipType ? Ship.getType(shipType) : null;
   const shipConstruction = shipType ? Ship.getConstructionType(shipType) : null;
 
@@ -92,11 +113,10 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
 
   const [assemblyTime, setupTime] = useMemo(() => {
     if (!shipConstruction) return [0, 0];
-    return [
-      Time.toRealDurationCeil(shipConstruction?.constructionTime / assemblyTimeBonus.totalBonus, crew?._timeAcceleration),
-      Time.toRealDurationCeil(shipConstruction?.setupTime / assemblyTimeBonus.totalBonus, crew?._timeAcceleration)
-    ];
-  }, [amount, crew?._timeAcceleration, assemblyTimeBonus, shipConstruction]);
+    const times = getAssemblyTimes({ shipType, bonus: assemblyTimeBonus.totalBonus,
+      timeAcceleration: crew?._timeAcceleration, modules: modules.data });
+    return [times.processing, times.setup];
+  }, [crew?._timeAcceleration, assemblyTimeBonus, shipConstruction, shipType, modules.data]);
 
   const { totalTime: crewTravelTime, tripDetails } = useMemo(() => {
     if (!asteroid?.id || !crew?._location?.lotId || !lot?.id) return {};
@@ -107,20 +127,10 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
     ], crew?._timeAcceleration);
   }, [asteroid?.id, lot?.id, crew?._location?.lotId, crew?._timeAcceleration, crewTravelBonus, crewDistBonus]);
 
-  const [inputTransportDistance, inputTransportTime] = useMemo(() => {
-    if (!originLot?.id) return [];
-    return [
-      Asteroid.getLotDistance(asteroid?.id, Lot.toIndex(originLot?.id), Lot.toIndex(lot?.id)) || 0,
-      Asteroid.getLotTravelTimeReal(
-        asteroid?.id,
-        Lot.toIndex(originLot?.id),
-        Lot.toIndex(lot?.id),
-        crewTravelBonus.totalBonus,
-        crewDistBonus.totalBonus,
-        crew?._timeAcceleration
-      )
-    ];
-  }, [asteroid?.id, lot?.id, crew?._timeAcceleration, originLot?.id, crewDistBonus, crewTravelBonus]);
+  const sourceArrivals = useSourceArrivals({ supplies, asteroidId: asteroid?.id, lotId: lot?.id, crew,
+    now: blockTime, travelBonus: crewTravelBonus.totalBonus, distanceBonus: crewDistBonus.totalBonus });
+  const inputTransportDistance = sourceArrivals.distance;
+  const inputTransportTime = sourceArrivals.duration;
 
   const [outputTransportDistance] = useMemo(() => {
     if (!lot?.id || !destinationLot?.id) return [];
@@ -147,7 +157,7 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
     ];
   }, [process]);
 
-  const [crewTimeRequirement, taskTimeRequirement] = useMemo(() => {
+  const [crewTimeRequirement, estimatedTaskTimeRequirement] = useMemo(() => {
     const oneWayCrewTravelTime = crewTravelTime / 2;
     return [
       [
@@ -157,13 +167,17 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
         [oneWayCrewTravelTime, 'Return to Station'],
       ],
       [
-        [inputTransportTime, 'Transport Input Materials to Shipyard'],
+        [inputTransportTime, 'Receive Input Materials at Shipyard'],
         oneWayCrewTravelTime > inputTransportTime ? [oneWayCrewTravelTime - inputTransportTime, 'Delay for Crew Arrival'] : null,
         [setupTime, 'Prepare for Ship Assembly'],
         [assemblyTime, 'Assemble Ship'],
       ]
     ].map(formatTimeRequirements);
   }, [crewTravelTime, inputTransportTime, setupTime, assemblyTime]);
+
+  const taskTimeRequirement = currentAssembly?.finishTime && currentAssembly?.startTime
+    ? formatTimeRequirements(currentAssembly.finishTime - currentAssembly.startTime)
+    : estimatedTaskTimeRequirement;
 
   const stats = useMemo(() => ([
     {
@@ -226,11 +240,12 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
   }, [blockTime, crew?.Crew?.readyAt, prepaidLeaseConfig, taskTimeRequirement?.total]);
 
   const productionAuthorization = useProductionAuthorization({
-    kind: 'assemble', crew, facility: lot?.building, origin,
+    kind: 'assemble', crew, facility: lot?.building, origin, sources: supplies.activeEntities,
     duration: taskTimeRequirement?.total, lease: leasePayment > 0 && { recipient: buildingOwner?.Crew?.delegatedTo, term: actualLeaseTerm, termPrice: leasePayment }
   });
 
   const onStart = useCallback(async () => {
+    if (moduleRestriction) return;
     if ((await productionAuthorization.recheck()).status !== 'allowed') return;
     if (leasePayment && !buildingOwner?.Crew?.delegatedTo) return;
     return startShipAssembly(
@@ -241,9 +256,10 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
         recipient: buildingOwner.Crew.delegatedTo,
         term: actualLeaseTerm,
         termPrice: leasePayment,
-      }
+      },
+      supplies.sources
     );
-  }, [productionAuthorization,
+  }, [moduleRestriction, supplies.sources, productionAuthorization,
     actualLeaseTerm,
     buildingOwner,
     leasePayment,
@@ -256,11 +272,7 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
     return finishShipAssembly(destination);
   }, [destination]);
 
-  const isOriginSufficient = useMemo(() => {
-    if (!originInventory) return false;
-    const sourceContentObj = (originInventory?.contents || []).reduce((acc, cur) => ({ ...acc, [cur.product]: cur.amount }), {});
-    return !inputArr.find((i) => (sourceContentObj[i] || 0) < process.inputs[i]);
-  }, [inputArr, originInventory?.contents, process]);
+  const isOriginSufficient = supplies.ready && !sourceArrivals.error;
 
   return (
     <>
@@ -338,28 +350,9 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
         <FlexSection style={{ width: SECTION_WIDTH }}>
 
           <div style={{ width: 350 }}>
-            <InventoryInputBlock
-              title="Input Inventory"
-              titleDetails={<TransferDistanceDetails distance={inputTransportDistance} timeBonus={crewTravelBonus.totalBonus} distanceBonus={crewDistBonus.totalBonus} />}
-              disabled={!shipType || stage !== actionStages.NOT_STARTED}
-              entity={origin}
-              inventorySlot={selectedOrigin?.slot}
-              inventoryBonuses={crew?._inventoryBonuses}
-              imageProps={{
-                iconOverride: <InventoryIcon />,
-              }}
-              isSelected={shipType && stage === actionStages.NOT_STARTED}
-              isSourcing
-              onClick={() => { setOriginSelectorOpen(true) }}
-              stage={stage}
-              style={{ marginBottom: 20, width: '100%' }}
-              sublabel={
-                originLot
-                ? <><LocationIcon /> {formatters.lotName(originLotIndex)}</>
-                : 'Inventory'
-              }
-              transferMass={-inputMass}
-              transferVolume={-inputVolume} />
+            <MaterialSources asteroidId={asteroid?.id} building={lot?.building} requirements={requirements}
+              allocations={stage !== actionStages.NOT_STARTED ? currentAssembly?.sources : undefined}
+              selections={selectedOrigins} onChange={setSelectedOrigins} disabled={!process || stage !== actionStages.NOT_STARTED} />
 
             {['READY_TO_COMPLETE', 'COMPLETING', 'COMPLETED'].includes(stage) && (
               <LotInputBlock
@@ -440,6 +433,8 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
       </ActionDialogBody>
 
       {stage === actionStages.NOT_STARTED && productionAuthorization.message && <p role="status">{productionAuthorization.message}</p>}
+      {stage === actionStages.NOT_STARTED && moduleRestriction && <p role="status">{moduleRestriction}</p>}
+      {stage === actionStages.NOT_STARTED && sourceArrivals.error && <p role="status">{sourceArrivals.error}</p>}
       <ActionDialogFooter
         crewAvailableTime={crewTimeRequirement}
         taskCompleteTime={taskTimeRequirement}
@@ -447,6 +442,7 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
           (
             stage === actionStages.NOT_STARTED
             && process
+            && !moduleRestriction
             && originInventory
             && isOriginSufficient
             && productionAuthorization.allowed
@@ -508,7 +504,7 @@ const AssembleShip = ({ asteroid, lot, dryDockManager, stage, ...props }) => {
 
 const Wrapper = (props) => {
   const { asteroid, lot, isLoading } = useAsteroidAndLot(props);
-  const dryDockManager = useDryDockManager(lot?.id);
+  const dryDockManager = useDryDockManager(lot?.id, props.dryDockSlot || 1);
   const { actionStage } = dryDockManager;
 
   useEffect(() => {

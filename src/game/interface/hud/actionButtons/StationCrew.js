@@ -1,3 +1,4 @@
+import { getStationCapacity } from '~/lib/buildingCapabilities';
 import useCrewContext from '~/hooks/useCrewContext';
 import { useCallback, useMemo } from 'react';
 import { Permission, Station } from '@influenceth/sdk';
@@ -40,7 +41,7 @@ const StationCrew = ({ asteroid, blockTime, crew, lot, ship, onSetAction, simula
   const disabledReason = useMemo(() => {
     if (_disabled || !stationEntity) return 'loading...';
     if (!currentStationing) {
-      const stationConfig = Station.TYPES[stationEntity.Station?.stationType];
+      const stationConfig = { cap: getStationCapacity(stationEntity) };
       if (stationConfig.cap && (stationEntity.Station?.population + crew._crewmates.length) > stationConfig.cap) {
         return 'station is too full';
       }

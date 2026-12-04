@@ -243,7 +243,8 @@ const AvatarMenu = () => {
       if (canFastForward && (crewReadyAt || taskReadyAt)) {
         // init timer
         const startTimer = Date.now();
-        const totalTime = ((crewReadyAt || 0) + (taskReadyAt || 0)) - Math.floor(Date.now() / 1e3);
+        const currentTime = Math.floor(Date.now() / 1e3) + (simulation.timeOffset || 0);
+        const totalTime = Math.max(0, Math.max(crewReadyAt || 0, taskReadyAt || 0) - currentTime);
         setFFTarget(Math.floor(Date.now() / 1e3) + totalTime);
 
         // run timer
@@ -253,6 +254,7 @@ const AvatarMenu = () => {
             setFFTarget(Math.floor(Date.now() / 1e3) + remaining);
           } else {
             setFFTarget();
+            dispatchSimulationState('timeOffset', (simulation.timeOffset || 0) + totalTime + 100);
             dispatchSimulationState('crewReadyAt', 0);
             dispatchSimulationState('taskReadyAt', 0);
             clearInterval(i);

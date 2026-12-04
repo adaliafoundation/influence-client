@@ -1,5 +1,7 @@
+import { useProspecting } from '~/game/prospecting/store';
+import { featureGuidance } from './featureGuidance';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Building, Crewmate, Entity, Inventory, Permission, Process, Processor, Product, Ship } from '@influenceth/sdk';
+import { Building, BuildingModule, Delivery, Crewmate, Entity, Inventory, Lot, Permission, Process, Processor, Product, Ship } from '@influenceth/sdk';
 import { useHistory } from 'react-router-dom';
 import { BiTransfer as TransferIcon } from 'react-icons/bi';
 
@@ -40,6 +42,7 @@ const useSimulationSteps = () => {
   const dispatchCoachmarks = useStore(s => s.dispatchCoachmarks);
   const dispatchFiltersReset = useStore(s => s.dispatchFiltersReset);
   const dispatchDestinationSelected = useStore(s => s.dispatchDestinationSelected);
+  const dispatchToggleDevTools = useStore(s => s.dispatchToggleDevTools);
   const dispatchHudMenuOpened = useStore(s => s.dispatchHudMenuOpened);
   const dispatchOriginSelected = useStore(s => s.dispatchOriginSelected);
   const dispatchLotSelected = useStore(s => s.dispatchLotSelected);
@@ -85,6 +88,7 @@ const useSimulationSteps = () => {
 
   const resetAsteroidFilters = () => dispatchFiltersReset('asteroids');
   
+  const advanceTimer = useRef();
   const advance = useCallback(() => {
     // track that step was completed
     fireTrackingEvent('simulation', { step: simulation.step });
@@ -93,7 +97,7 @@ const useSimulationSteps = () => {
     const nextStep = (simulation.step || 0) + 1;
     
     setTransitioning(true);
-    setTimeout(() => {
+    advanceTimer.current = setTimeout(() => {
       dispatchSimulationStep(nextStep);
       setTimeout(() => {
         setTransitioning(false);
@@ -229,7 +233,7 @@ const useSimulationSteps = () => {
 
       // cleanup (as needed)
       resetAsteroidFilters();
-      dispatchOriginSelected(update.origin);
+      if (update.origin !== origin) dispatchOriginSelected(update.origin);
       dispatchDestinationSelected(update.destination);
       if (update.openHudMenu) dispatchHudMenuOpened();
       if (currentZoomScene && !update.currentZoomScene) dispatchZoomScene();
@@ -610,6 +614,8 @@ const useSimulationSteps = () => {
           Nice work! Next, you'll need somewhere to store your mining output, so let's construct a 
           Warehouse nearby. Follow the training guides again to build your first Warehouse, and then 
           talk to Julia to start learning how to mine.
+          ${featureGuidance.storage}
+          ${featureGuidance.modules}
         `,
         crewmateId: SIMULATION_CONFIG.crewmates.engineer,
         coachmarks: () => getConstructBuildingCoachmarks(Building.IDS.WAREHOUSE),
@@ -621,6 +627,41 @@ const useSimulationSteps = () => {
         shouldAdvance: () => {
           return !!Object.values(simulation.lots).find((l) => l.buildingType === Building.IDS.WAREHOUSE && l.buildingStatus === Building.CONSTRUCTION_STATUSES.OPERATIONAL);
         },
+      },
+      {
+        id: 'modules-install',
+        title: 'Expand Your Warehouse',
+        rightButton: { children: 'Open Warehouse', onClick: () => goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in',
+          lot: Number(Object.keys(simulation.lots || {}).find(id => simulation.lots[id].buildingType === Building.IDS.WAREHOUSE)), openHudMenu: 'BUILDING_ADMIN' }) },
+        content: `${featureGuidance.modules} Open Lot Info, choose Manage building, then Explore modules. Choose Warehouse capacity and select Install module. Select your supply inventories, then finish the installation when it is ready.`,
+        crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+        initialize: () => {
+          const lotId = Object.keys(simulation.lots || {}).find(id => simulation.lots[id].buildingType === Building.IDS.WAREHOUSE);
+          if (!lotId) return;
+          const warehouse = simulation.lots[lotId];
+          if (!simulation.featureLesson && !warehouse.moduleLessonSupplied) {
+            const contents = { ...(warehouse.inventoryContents?.[2] || {}) };
+            for (const [product, amount] of Object.entries(BuildingModule.TYPES.WAREHOUSE_CAPACITY.inputs)) contents[product] = (contents[product] || 0) + amount;
+            dispatchSimulationLotState(lotId, { moduleLessonSupplied: true, inventoryContents: { ...warehouse.inventoryContents, 2: contents } });
+          }
+          goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId), openHudMenu: 'BUILDING_ADMIN' });
+          dispatchSimulationState('canFastForward', true);
+        },
+        enabledActions: Object.fromEntries(Object.values(simulation.lots || {}).filter(lot => lot.buildingType === Building.IDS.WAREHOUSE)
+          .map(lot => [`SelectInventory:${Entity.IDS.BUILDING}.${lot.buildingId}.2`, true])),
+        shouldAdvance: () => !!warehouseLot?.moduleLayout?.modules?.length
+      },
+      {
+        id: 'modules-recovery',
+        title: 'Recover Module Materials',
+        content: `${featureGuidance.recovery} Remove the module you just installed, select a recovery inventory, then receive the shipment from that inventory's incoming deliveries.`,
+        crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+        enabledActions: Object.fromEntries([
+          ['SurfaceTransferIncoming', true],
+          ...Object.values(simulation.lots || {}).filter(lot => lot.buildingType === Building.IDS.WAREHOUSE)
+            .map(lot => [`SelectInventory:${Entity.IDS.BUILDING}.${lot.buildingId}.2`, true])
+        ]),
+        shouldAdvance: () => (simulation.moduleDeliveries || []).some(delivery => delivery.Delivery.status === Delivery.STATUSES.COMPLETE)
       },
       {
         title: `What's Mine is Mine`,
@@ -665,42 +706,32 @@ const useSimulationSteps = () => {
         }
       },
       {
-        title: `What's Mine is Mine`,
-        content: (
-          <>
-            Great work! Now, click on the lot with your extractor on it, and let's kick off a new core 
-            sample with one of your new core drills. Once we have analyzed the core, we'll be able to
-            extract {Product.TYPES[SIMULATION_CONFIG.resourceId].name} from that deposit. 
-          </>
-        ),
+        id: 'prospecting',
+        title: 'Explore and Choose a Claim',
+        content: `${featureGuidance.prospecting} Open prospecting on your extractor's lot, take samples, and compare the results. Select a claim on that lot, then create it before returning to extraction.`,
         crewmateId: SIMULATION_CONFIG.crewmates.miner,
-        coachmarks: {
-          // "core sample" action button
-          // (fast forward)
-          // "finish"
-          [COACHMARK_IDS.detailsClose]: (locationPath !== '/'),
-          [COACHMARK_IDS.hudMenuMyAssets]: !actionDialog?.type && selectedLot?.building?.id !== extractorLot?.buildingId && openHudMenu !== 'MY_ASSETS',
-          [COACHMARK_IDS.hudMenuMyAssetsBuilding]: selectedLot?.building?.id !== extractorLot?.buildingId ? extractorLot?.buildingId : null,
-          [COACHMARK_IDS.actionButtonCoreSample]: !actionDialog?.type && selectedLot?.building?.id === extractorLot?.buildingId,
-          [COACHMARK_IDS.actionDialogTargetResource]: SIMULATION_CONFIG.resourceId
-        },
-        enabledActions: {
-          [`SelectInventory:${Entity.IDS.BUILDING}.${warehouseLot?.buildingId}.2`]: true,
-          CoreSample: selectedLot?.building?.id === extractorLot?.buildingId,
-          [`SelectTargetResource:${SIMULATION_CONFIG.resourceId}`]: true
-        },
-        shouldAdvance: () => {
-          return !!(extractorLot?.depositYield > 0) && !actionDialog?.type;
-        }
+        rightButton: { children: 'Open Prospecting', onClick: () => {
+          const lotId = Object.keys(simulation.lots).find(id => simulation.lots[id].buildingType === Building.IDS.EXTRACTOR);
+          if (!lotId) return;
+          goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId), openHudMenu: 'LOT_PROSPECTING' });
+          useProspecting.getState().open(SIMULATION_CONFIG.asteroidId, Lot.toIndex(Number(lotId)), SIMULATION_CONFIG.resourceId);
+        } },
+        enabledActions: { [`SelectInventory:${Entity.IDS.BUILDING}.${warehouseLot?.buildingId}.2`]: true },
+        shouldAdvance: () => !!extractorLot?.prospectingClaim
       },
       {
+        id: 'claim-extraction',
         title: `What's Mine is Mine`,
         content: `
           And now, we dig. It isn't so unlike farming potatoes, we're just using this giant shovel to pull up 
-          what we found with our core sample. Both types of work require getting your hands dirty. When we're 
+          what we found in your prospecting campaign. Both types of work require getting your hands dirty. When we're
           done, you can go back to Petros.
         `,
         crewmateId: SIMULATION_CONFIG.crewmates.miner,
+        rightButton: { children: 'Open Extractor', onClick: () => {
+          const lotId = Object.keys(simulation.lots).find(id => simulation.lots[id].buildingType === Building.IDS.EXTRACTOR);
+          if (lotId) goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId) });
+        } },
         coachmarks: {
           [COACHMARK_IDS.actionButtonExtract]: !actionDialog?.type && selectedLot?.building?.id === extractorLot?.buildingId,
           [COACHMARK_IDS.actionDialogMaxRecipes]: true
@@ -710,7 +741,8 @@ const useSimulationSteps = () => {
           [`SelectInventory:${Entity.IDS.BUILDING}.${warehouseLot?.buildingId}.2`]: true,
         },
         shouldAdvance: () => {
-          return !!(extractorLot?.depositYield > extractorLot?.depositYieldRemaining);
+          return !!(extractorLot?.depositYield > extractorLot?.depositYieldRemaining)
+            && Object.keys(extractorLot?.extractionJobs || {}).length === 0;
         },
       },
       {
@@ -741,6 +773,7 @@ const useSimulationSteps = () => {
           up hearing about the rivalry between these two classes, but from my point of view, we would all benefit from 
           a bit more cooperation. Here's some personal protective equipment, don't ever go on the Refinery floor 
           without it! And make sure to follow the processes, they are there for your safety!
+          ${featureGuidance.supplies}
         `,
         crewmateId: SIMULATION_CONFIG.crewmates.engineer,
         coachmarks: () => ({
@@ -1030,6 +1063,55 @@ const useSimulationSteps = () => {
         crewmateId: SIMULATION_CONFIG.crewmates.pilot,
         rightButton: { children: 'Next', onClick: () => advance(), },
       },
+      ...(simulation.featureLesson === 'inventory' ? [{
+        id: 'inventory-transfer',
+        title: 'Manage Crowded Storage',
+        content: `${featureGuidance.storage} Your warehouse starts above capacity. Send some cement to the supply depot, then receive the shipment.`,
+        crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+        rightButton: { children: 'Open Warehouse', onClick: () => {
+          const lotId = Object.keys(simulation.lots).find(id => simulation.lots[id].buildingType === Building.IDS.WAREHOUSE);
+          if (lotId) goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId) });
+        } },
+        enabledActions: Object.fromEntries([
+          ['SurfaceTransferOutgoing', true], ['SurfaceTransferIncoming', true],
+          ...Object.values(simulation.lots || {}).filter(lot => lot.buildingType === Building.IDS.WAREHOUSE)
+            .map(lot => [`SelectInventory:${Entity.IDS.BUILDING}.${lot.buildingId}.2`, true])
+        ]),
+        shouldAdvance: () => (simulation.moduleDeliveries || []).some(item => item.Delivery.status === Delivery.STATUSES.COMPLETE)
+      }] : []),
+      ...(simulation.featureLesson === 'assembly' ? [{
+        id: 'assembly-supplies',
+        title: 'Assemble a Ship',
+        content: `${featureGuidance.supplies} Assemble a Light Transport using both warehouses, then deliver the finished ship to your empty lot.`,
+        crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+        rightButton: { children: 'Open Shipyard', onClick: () => {
+          const lotId = Object.keys(simulation.lots).find(id => simulation.lots[id].buildingType === Building.IDS.SHIPYARD);
+          if (lotId) goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId) });
+        } },
+        enabledActions: Object.fromEntries([
+          ['AssembleShip', true], [`SelectProcess:${Ship.IDS.LIGHT_TRANSPORT}`, true],
+          ...Object.values(simulation.lots || {}).filter(lot => lot.buildingType === Building.IDS.WAREHOUSE)
+            .map(lot => [`SelectInventory:${Entity.IDS.BUILDING}.${lot.buildingId}.2`, true])
+        ]),
+        shouldAdvance: () => Object.values(simulation.lots || {}).some(lot => !!lot.shipId)
+      }] : []),
+      ...(simulation.featureLesson === 'production' ? [{
+        id: 'production-supplies',
+        title: 'Supply a Production Job',
+        content: `${featureGuidance.supplies} Start 100 recipes of the Huels Process at your refinery using both warehouses, then finish the job.`,
+        crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+        rightButton: { children: 'Open Refinery', onClick: () => {
+          const lotId = Object.keys(simulation.lots).find(id => simulation.lots[id].buildingType === Building.IDS.REFINERY);
+          if (lotId) goTo({ origin: SIMULATION_CONFIG.asteroidId, zoomStatus: 'in', lot: Number(lotId) });
+        } },
+        enabledActions: Object.fromEntries([
+          [`Process:${Processor.IDS.REFINERY}`, true], [`SelectProcess:${SIMULATION_CONFIG.processId}`, true],
+          ...Object.values(simulation.lots || {}).filter(lot => lot.buildingType === Building.IDS.WAREHOUSE)
+            .map(lot => [`SelectInventory:${Entity.IDS.BUILDING}.${lot.buildingId}.2`, true])
+        ]),
+        shouldAdvance: () => Object.values(simulation.lots || {}).some(lot =>
+          Object.values(lot.inventoryContents || {}).some(contents => contents[Product.IDS.ACETYLENE] > 0))
+      }] : []),
       {
         title: 'Training Simulation Complete',
         content: (
@@ -1060,6 +1142,10 @@ const useSimulationSteps = () => {
       },
     ];
   }, [authorize,
+    advance,
+    simulation.featureLesson,
+    simulation.lots,
+    simulation.moduleDeliveries,
     actionDialog,
     connecting,
     crew,
@@ -1082,6 +1168,16 @@ const useSimulationSteps = () => {
     zoomStatus
   ]);
 
+  useEffect(() => {
+    if (!simulation.requestedLesson || isLoading) return;
+    clearTimeout(advanceTimer.current);
+    const index = simulationSteps.findIndex(step => step.id === simulation.requestedLesson);
+    if (index >= 0) {
+      dispatchSimulationStep(index);
+      dispatchSimulationState('requestedLesson', null);
+    }
+  }, [simulation.requestedLesson, simulationSteps, isLoading]);
+
   // cleanse selected step index
   useEffect(() => {
     if (!isLoading) {
@@ -1095,8 +1191,16 @@ const useSimulationSteps = () => {
   const previousStep = useRef({});
   const currentStep = useMemo(() => {
     // TODO: use named index instead of numbers
+    if (simulation.featureLessonComplete) return {
+      id: 'feature-complete',
+      title: 'Feature Lesson Complete',
+      content: 'Your changes are saved in this training session. Open Test Tools to try another workflow.',
+      crewmateId: SIMULATION_CONFIG.crewmates.engineer,
+      rightButton: { children: 'Open Test Tools', onClick: () => dispatchToggleDevTools(true) },
+      enabledActions: {}
+    };
     return isLoading ? previousStep.current : simulationSteps[simulation.step];
-  }, [simulationSteps, simulation.step]);
+  }, [simulationSteps, simulation.step, simulation.featureLessonComplete, isLoading, dispatchToggleDevTools]);
   previousStep.current = currentStep;
 
   const isFastForwarding = useMemo(
@@ -1106,12 +1210,15 @@ const useSimulationSteps = () => {
 
   // autoadvance if ready to autoadvance (wait for fastforwarding as necessary)
   useEffect(() => {
+    if (simulation.requestedLesson) return;
     if (currentStep?.shouldAdvance && currentStep.shouldAdvance()) {
       if (!isFastForwarding || !simulation?.canFastForward) {
-        advance();
+        if (simulation.featureLesson && ['modules-recovery', 'claim-extraction', 'production-supplies', 'assembly-supplies', 'inventory-transfer'].includes(currentStep.id)) {
+          dispatchSimulationState('featureLessonComplete', true);
+        } else advance();
       }
     }
-  }, [advance, currentStep, simulation?.canFastForward, isFastForwarding]);
+  }, [advance, currentStep, simulation?.canFastForward, simulation.featureLesson, simulation.requestedLesson, isFastForwarding, dispatchSimulationState]);
 
   // if new step, run initialize()
   useEffect(() => {

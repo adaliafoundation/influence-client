@@ -1,3 +1,4 @@
+jest.mock('~/hooks/useStore', () => selector => selector({ dispatchDialogMounted: jest.fn() }), { virtual: true });
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

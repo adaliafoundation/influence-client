@@ -1,3 +1,7 @@
+import { WarningIcon } from '~/components/Icons';
+import WarningAlert from '~/components/WarningAlert';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getShipMovementDisabledReason } from '~/lib/inventoryLogistics';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Crewmate, Dock, Inventory, Lot, Product, Ship, Time } from '@influenceth/sdk';
@@ -76,6 +80,8 @@ const SelfLaunchShip = ({ asteroid, originLot, manager, ship, shipCrews = [], st
     ];
   }, [asteroid, distBonus, hopperBonus, originLot?.id, powered, exhaustBonus, ship]);
 
+  const inventoryV2 = useInventoryV2();
+  const storageReason = getShipMovementDisabledReason(ship, crew?._inventoryBonuses, blockTime, inventoryV2);
   const isDeliveryPending = useMemo(() => !!(ship?.Inventories || []).find((inv) => inv.reservedMass > 0), [ship]);
 
   const isGuestCrewBusy = useMemo(() => {
@@ -255,10 +261,11 @@ const SelfLaunchShip = ({ asteroid, originLot, manager, ship, shipCrews = [], st
 
       </ActionDialogBody>
 
+      {storageReason && <WarningAlert severity="warning"><div><WarningIcon /></div><div>{storageReason}</div></WarningAlert>}
       <ActionDialogFooter
         crewAvailableTime={launchTime}
         taskCompleteTime={launchTime}
-        disabled={isDeliveryPending || isGuestCrewBusy || (powered && (propellantRequirement > propellantLoaded)) || !simLaunchTypeAllowed}
+        disabled={!!storageReason || isDeliveryPending || isGuestCrewBusy || (powered && (propellantRequirement > propellantLoaded)) || !simLaunchTypeAllowed}
         goLabel="Launch"
         onGo={onLaunch}
         stage={stage}

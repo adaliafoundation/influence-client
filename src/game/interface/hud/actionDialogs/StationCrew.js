@@ -1,3 +1,5 @@
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getStationCapacity, withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import { useCallback, useEffect, useMemo } from 'react';
 import cloneDeep from 'lodash/cloneDeep';
 import { Asteroid, Building, Crewmate, Entity, Permission, Station } from '@influenceth/sdk';
@@ -133,7 +135,7 @@ const StationCrew = ({ asteroid, destination: rawDestination, lot, origin: rawOr
     return { icon, label, status };
   }, [crewIsController, crewIsOwner, destination, stage]);
 
-  const stationConfig = destination ? Station.TYPES[destination.Station?.stationType] : null;
+  const stationConfig = destination ? { cap: getStationCapacity(destination) } : null;
 
   return (
     <>
@@ -213,10 +215,10 @@ const StationCrew = ({ asteroid, destination: rawDestination, lot, origin: rawOr
               <MiniBarChart
                 color="#92278f"
                 label="Crewmate Count"
-                valueLabel={`${destination.Station.population + crew?.Crew?.roster?.length} / ${Station.TYPES[destination.Station.stationType].cap}`}
-                value={(destination.Station.population + crew?.Crew?.roster?.length) / Station.TYPES[destination.Station.stationType].cap}
+                valueLabel={`${destination.Station.population + crew?.Crew?.roster?.length} / ${getStationCapacity(destination)}`}
+                value={(destination.Station.population + crew?.Crew?.roster?.length) / getStationCapacity(destination)}
                 deltaColor="#f644fa"
-                deltaValue={crew?.Crew?.roster?.length / Station.TYPES[destination.Station.stationType].cap}
+                deltaValue={crew?.Crew?.roster?.length / getStationCapacity(destination)}
               />
             )}
           </div>
@@ -291,7 +293,9 @@ const Wrapper = (props) => {
     return { label: Entity.IDS.ASTEROID, id: asteroidId };
   }, [asteroidId, lot?.building, lot?.surfaceShip, lotId, zoomScene]);
 
-  const { data: destination, isLoading: destIsLoading } = useEntity(destinationEntityId);
+  const { data: rawDestination, isLoading: destIsLoading } = useEntity(destinationEntityId);
+  const destinationModules = useBuildingModules(rawDestination);
+  const destination = withBuildingCapabilities(rawDestination, destinationModules.data);
   const { data: origin, isLoading: originIsLoading } = useEntity(originEntityId);
 
   const stationCrewManager = useStationCrewManager(destinationEntityId);

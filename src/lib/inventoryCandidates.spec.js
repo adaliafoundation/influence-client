@@ -47,3 +47,9 @@ test('newly stocked inventories invalidate filtered discovery even if absent fro
   const elsewhere = { Location: { locations: [{ label: Entity.IDS.ASTEROID, id: 2 }] } };
   expect(inventoryCandidateAffected(change, Entity.IDS.BUILDING, 1, elsewhere)).toBe(false);
 });
+
+test('module supplies can include the host building while transfers still exclude it', () => {
+  const options = { inventoryTypes: [type], otherEntity: entity, isSourcing: true };
+  expect(selectInventoryCandidates([entity], options)).toEqual([]);
+  expect(selectInventoryCandidates([entity], { ...options, allowOtherEntity: true })).toHaveLength(1);
+});

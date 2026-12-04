@@ -1,3 +1,7 @@
+import { getDockCapacity } from '~/lib/buildingCapabilities';
+import useBlockTime from '~/hooks/useBlockTime';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getShipMovementDisabledReason } from '~/lib/inventoryLogistics';
 import { COACHMARK_IDS } from '~/contexts/CoachmarkContext';
 import useCoachmarkRefSetter from '~/hooks/useCoachmarkRefSetter';
 import { useCallback, useMemo } from 'react';
@@ -20,6 +24,8 @@ const isVisible = ({ asteroid, crew, crewedShip, lot }) => {
 };
 
 const LandShip = ({ asteroid, lot, onSetAction, _disabled }) => {
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
   const setCoachmarkRef = useCoachmarkRefSetter();
   const { crew, authorize } = useCrewContext();
   const { currentDockingAction } = useShipDockingManager(crew?._location?.shipId);
@@ -38,6 +44,8 @@ const LandShip = ({ asteroid, lot, onSetAction, _disabled }) => {
 
   const disabledReason = useMemo(() => {
     if (_disabled) return 'loading...';
+    const storageReason = getShipMovementDisabledReason(crewedShip, crew?._inventoryBonuses, blockTime, inventoryV2);
+    if (storageReason) return storageReason;
     if (!crewedShip) return 'ship is not crewed';
     if (!ready) return 'ship is not ready'; // in flight or stuck in port traffic
     if (asteroid?.Celestial?.scanStatus < Asteroid.SCAN_STATUSES.RESOURCE_SCANNED) return 'asteroid un-scanned';
@@ -51,7 +59,7 @@ const LandShip = ({ asteroid, lot, onSetAction, _disabled }) => {
       if (lot?.building) {
         if (!Ship.TYPES[crewedShip.Ship.shipType]?.docking) return 'ship type cannot dock';
         if (!lot?.building?.Dock) return 'building has no dock';
-        if (lot.building.Dock.dockedShips >= Dock.TYPES[lot.building.Dock.dockType].cap) return 'dock is full';
+        if (lot.building.Dock.dockedShips >= getDockCapacity(lot.building)) return 'dock is full';
         const access = authorize('spaceportProtection', [crew, crewedShip, lot.building], [crew, crewedShip, lot.building]);
         if (access.status !== 'allowed') return access.status === 'denied' ? 'docking access restricted' : true;
 
@@ -63,7 +71,7 @@ const LandShip = ({ asteroid, lot, onSetAction, _disabled }) => {
     }
     if (crewedShip.Ship.emergencyAt > 0) return 'in emergency mode';
     return getCrewDisabledReason({ asteroid, crew, requireSurface: false });
-  }, [_disabled, asteroid, crewedShip, lot, ready, authorize, crew]);
+  }, [_disabled, asteroid, crewedShip, lot, ready, authorize, crew, inventoryV2, blockTime]);
 
   return (
     <ActionButton

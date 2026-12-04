@@ -5,6 +5,8 @@ const React = require('react');
 const { render, act } = require('@testing-library/react');
 const { Entity, Lot, Permission } = require('@influenceth/sdk');
 
+jest.mock('~/hooks/useAsteroid', () => () => ({}), { virtual: true });
+jest.mock('~/lib/utils', () => ({ getCrewAbilityBonuses: () => ({ totalBonus: 1 }) }), { virtual: true });
 jest.mock('~/hooks/useCrewContext', () => jest.fn(), { virtual: true });
 jest.mock('~/hooks/useGetActivityConfig', () => () => () => ({}), { virtual: true });
 jest.mock('~/hooks/useStore', () => jest.fn(), { virtual: true });

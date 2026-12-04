@@ -1,3 +1,5 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getStorageConfig } from '~/lib/inventoryLogistics';
 import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Asteroid, Building, Crewmate, Entity, Inventory, Lot, Permission, Process, Product } from '@influenceth/sdk';
@@ -315,6 +317,7 @@ export const ProductMarketSummary = ({
 };
 
 const ShoppingList = ({ asteroid, destination, destinationSlot, stage, ...props }) => {
+  const inventoryV2 = useInventoryV2();
   const { execute } = useContext(ChainTransactionContext);
   const { crew } = useCrewContext();
   const { data: swayBalance } = useSwayBalance();
@@ -482,10 +485,10 @@ const ShoppingList = ({ asteroid, destination, destinationSlot, stage, ...props 
 
   const invConfig = useMemo(() => {
     if (destinationInventory) {
-      return Inventory.getType(destinationInventory.inventoryType, crew?._inventoryBonuses);
+      return getStorageConfig(destinationInventory.inventoryType, crew?._inventoryBonuses, inventoryV2);
     }
     return null;
-  }, [destinationInventory, crew?._inventoryBonuses]);
+  }, [destinationInventory, crew?._inventoryBonuses, inventoryV2]);
 
   const [targetMass, targetVolume] = useMemo(() => {
     return shoppingList.reduce((acc, { product, amount }) => {

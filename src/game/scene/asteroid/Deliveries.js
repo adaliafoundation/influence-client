@@ -9,9 +9,10 @@ import {
   ShaderMaterial,
   Vector3
 } from 'three';
-import { Asteroid, Delivery, Entity, Lot } from '@influenceth/sdk';
+import { Asteroid, Entity, Lot } from '@influenceth/sdk';
 
 import useStore from '~/hooks/useStore';
+import { ACTIVE_DELIVERY_STATUSES, getDeliveryEndpoints } from '~/lib/inventoryLogistics';
 import useDeliveries from '~/hooks/useDeliveries';
 import useLot from '~/hooks/useLot';
 import theme from '~/theme';
@@ -28,8 +29,8 @@ const Deliveries = ({ attachTo: overrideAttachTo, asteroidId, radius, getLotPosi
   const selectedLotIndex = useMemo(() => Lot.toIndex(lotId), [lotId]);
   const { data: lotDetails } = useLot(lotId);
   const deliveryEndpoint = useMemo(() => lotDetails?.building || lotDetails?.surfaceShip, [lotDetails]);
-  const { data: outboundDeliveries } = useDeliveries({ origin: deliveryEndpoint, status: Delivery.STATUSES.SENT });
-  const { data: inboundDeliveries } = useDeliveries({ destination: deliveryEndpoint, status: Delivery.STATUSES.SENT });
+  const { data: outboundDeliveries } = useDeliveries({ origin: deliveryEndpoint, status: ACTIVE_DELIVERY_STATUSES });
+  const { data: inboundDeliveries } = useDeliveries({ destination: deliveryEndpoint, status: ACTIVE_DELIVERY_STATUSES });
 
   const deliveryArcs = useRef([]);
   const deliveryUniforms = useRef({
@@ -59,7 +60,7 @@ const Deliveries = ({ attachTo: overrideAttachTo, asteroidId, radius, getLotPosi
 
     if (outboundDeliveries && deliveryEndpoint) {
       outboundDeliveries.forEach((delivery) => {
-        const maybeLot = delivery.Delivery?.dest?.Location?.locations.find(l => l.label === Entity.IDS.LOT);
+        const maybeLot = getDeliveryEndpoints(delivery.Delivery).dest?.Location?.locations?.find(l => l.label === Entity.IDS.LOT);
         if (maybeLot?.id) newDeliveries.push({
           originIndex: selectedLotIndex,
           destinationIndex: Lot.toIndex(maybeLot.id)
@@ -69,7 +70,7 @@ const Deliveries = ({ attachTo: overrideAttachTo, asteroidId, radius, getLotPosi
 
     if (inboundDeliveries && deliveryEndpoint) {
       inboundDeliveries.forEach((delivery) => {
-        const maybeLot = delivery.Delivery?.origin?.Location?.locations.find(l => l.label === Entity.IDS.LOT);
+        const maybeLot = getDeliveryEndpoints(delivery.Delivery).origin?.Location?.locations?.find(l => l.label === Entity.IDS.LOT);
         if (maybeLot?.id) newDeliveries.push({
           originIndex: Lot.toIndex(maybeLot.id),
           destinationIndex: selectedLotIndex

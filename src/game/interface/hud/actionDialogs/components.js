@@ -1,3 +1,5 @@
+import useBuildingModules, { useBuildingModuleStates } from '~/hooks/useBuildingModules';
+import { getDockGroundDelay, getInventoryDisplayCapacity, withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import WarningAlert from '~/components/WarningAlert';
 import { useActionSubmission } from '~/contexts/ActionSubmissionContext';
 import withOpenDialog from '~/components/withOpenDialog';
@@ -46,7 +48,7 @@ import SliderInput from '~/components/SliderInput';
 import TextInput from '~/components/TextInputUncontrolled';
 import useAsteroidBuildings from '~/hooks/useAsteroidBuildings';
 import useAccessibleAsteroidInventories from '~/hooks/useAccessibleAsteroidInventories';
-import useAsteroidLotData from '~/hooks/useAsteroidLotData';
+import useLot from '~/hooks/useLot';
 import useSyncedTime from '~/hooks/useSyncedTime';
 import useCrewContext from '~/hooks/useCrewContext';
 import useHydratedLocation from '~/hooks/useHydratedLocation';
@@ -75,6 +77,8 @@ import useInterval from '~/hooks/useInterval';
 import { TOKEN, TOKEN_SCALE } from '~/lib/priceUtils';
 import { useSwayBalance } from '~/hooks/useWalletTokenBalance';
 import PageLoader from '~/components/PageLoader';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getCommittedCapacity, getCommittedProductAmount, getStorageConfig } from '~/lib/inventoryLogistics';
 import Monospace from '~/components/Monospace';
 import { OrderAlert, TotalSway } from './MarketplaceOrder';
 import { ProductMarketSummary } from './ShoppingList';
@@ -1809,6 +1813,7 @@ export const TransferSelectionDialog = ({
   onSelected,
   open
 }) => {
+  const inventoryV2 = useInventoryV2();
   const [selection, setSelection] = useState({});
 
   const pendingContents = useMemo(() => {
@@ -1850,8 +1855,8 @@ export const TransferSelectionDialog = ({
   }, []);
 
   const targetInvConfig = useMemo(
-    () => targetInventory ? Inventory.getType(targetInventory?.inventoryType, inventoryBonuses) : null,
-    [targetInventory?.inventoryType, inventoryBonuses]
+    () => targetInventory ? getStorageConfig(targetInventory?.inventoryType, inventoryBonuses, inventoryV2) : null,
+    [targetInventory?.inventoryType, inventoryBonuses, inventoryV2]
   );
 
   const cells = useMemo(() => [...Array(6 * Math.max(2, Math.ceil(Object.keys(sourceContents).length / 6))).keys()], [sourceContents]);
@@ -1859,22 +1864,24 @@ export const TransferSelectionDialog = ({
     const productConstraints = targetInventoryConstraints || (targetInvConfig ? targetInvConfig?.productConstraints : null);
 
     return sourceContents.map(({ product, amount }) => {
-      let maxSelectable = amount;
+      const alreadyInTarget = targetInventory?.contents?.find(c => Number(c.product) === Number(product))?.amount || 0;
+      const enrouteToTarget = inventoryV2 ? getCommittedProductAmount(targetInventory, product) : (pendingContents?.[Number(product)] || 0);
+      let maxSelectable = inventoryV2 && targetInventory
+        ? Math.min(amount, Math.max(0, 2 ** 32 - 1 - alreadyInTarget - enrouteToTarget)) : amount;
       if (productConstraints) {
 
         // non-zero means "allowed" and capped at that amount
         // zero means "allowed" but not specifically capped (other than overall mass constraint)
         let productConstraint = productConstraints[`${product}`];
         if (productConstraint !== undefined) {
-          const alreadyInTarget = targetInventory?.contents.find((c) => Number(c.product) === Number(product))?.amount || 0;
-          const enrouteToTarget = pendingContents?.[Number(product)] || 0;
           if (targetInvConfig && productConstraint === 0) {
             productConstraint = Math.min(
+              2 ** 32 - 1,
               targetInvConfig.massConstraint / Product.TYPES[product].massPerUnit,
               targetInvConfig.volumeConstraint / Product.TYPES[product].volumePerUnit
             );
           }
-          maxSelectable = Math.min(Math.max(0, productConstraint - alreadyInTarget - enrouteToTarget), amount);
+          maxSelectable = Math.min(Math.max(0, productConstraint - alreadyInTarget - enrouteToTarget), maxSelectable);
 
           // not present means not allowed
         } else {
@@ -1888,18 +1895,18 @@ export const TransferSelectionDialog = ({
         maxSelectable
       }
     });
-  }, [sourceContents, targetInventory, targetInventoryConstraints, targetInvConfig, selection]);
+  }, [sourceContents, targetInventory, targetInventoryConstraints, targetInvConfig, selection, inventoryV2, pendingContents]);
 
   const { tally, totalMass, totalVolume } = useMemo(() => {
-    const initialMass = (targetInventory?.mass || 0) || (targetInventory?.reservedMass || 0);
-    const initialVolume = (targetInventory?.volume || 0) || (targetInventory?.reservedVolume || 0);
+    const initialMass = (targetInventory?.mass || 0) + getCommittedCapacity(targetInventory, inventoryV2).mass;
+    const initialVolume = (targetInventory?.volume || 0) + getCommittedCapacity(targetInventory, inventoryV2).volume;
     return items.reduce((acc, { selected, resource }) => {
       acc.tally += selected > 0 ? 1 : 0;
       acc.totalMass += (selected || 0) * resource.massPerUnit;
       acc.totalVolume += (selected || 0) * (resource.volumePerUnit || 0);
       return acc;
     }, { tally: 0, totalMass: initialMass, totalVolume: initialVolume });
-  }, [items, targetInventory?.mass, targetInventory?.reservedMass, targetInventory?.volume, targetInventory?.reservedVolume]);
+  }, [items, targetInventory, inventoryV2]);
 
   // TODO: should title be inventory type name instead?
 
@@ -1975,17 +1982,24 @@ export const TransferSelectionDialog = ({
 };
 
 const LandingSelectionDialogContent = ({ asteroid, deliveryMode, initialSelection, onClose, onSelected, open, originLotIndex, ship }) => {
-  const [error, setError] = useState();
+  const [lotIndexInput, setLotIndexInput] = useState('');
   const [selection, setSelection] = useState(initialSelection);
   const shipConfig = Ship.TYPES[ship?.Ship?.shipType];
 
-  const { data: lotData } = useAsteroidLotData(asteroid?.id);
+  const typedLotIndex = Number(lotIndexInput);
+  const validIndex = Number.isInteger(typedLotIndex) && typedLotIndex > 0 && typedLotIndex <= Asteroid.getSurfaceArea(asteroid?.id);
+  const { data: typedLot, isLoading: typedLotLoading } = useLot(validIndex ? Lot.toId(asteroid.id, typedLotIndex) : undefined);
+  const typedLotAllowed = !!typedLot && !typedLot.surfaceShip && (!typedLot.building || !!typedLot.building.Dock);
+  const selectedLotIndex = lotIndexInput ? (typedLotAllowed ? typedLotIndex : undefined) : selection;
+  const error = !!lotIndexInput && !typedLotLoading && (!validIndex || !typedLotAllowed);
   const { data: unorderedSpaceports } = useAsteroidBuildings(asteroid?.id, 'Dock');
+  const spaceportModules = useBuildingModuleStates(unorderedSpaceports || []);
   const { crew, authorize } = useCrewContext();
 
   const spaceports = useMemo(
     () => (unorderedSpaceports || [])
-      .map((a) => {
+      .map((building, index) => {
+        const a = withBuildingCapabilities(building, spaceportModules[index].data);
         const { lotIndex } = locationsArrToObj(a?.Location?.locations);
         return {
           ...a,
@@ -1996,35 +2010,21 @@ const LandingSelectionDialogContent = ({ asteroid, deliveryMode, initialSelectio
       })
       .filter((port) => port._authorization.status !== 'denied')
       .sort((a, b) => a._distance - b._distance),
-    [asteroid?.id, originLotIndex, unorderedSpaceports, authorize, crew, ship]
+    [asteroid?.id, originLotIndex, unorderedSpaceports, spaceportModules, authorize, crew, ship]
   );
 
   const onComplete = useCallback(() => {
-    onSelected(selection);
+    onSelected(selectedLotIndex);
     onClose();
-  }, [onClose, onSelected, selection]);
+  }, [onClose, onSelected, selectedLotIndex]);
 
-  const handleKeyDown = useCallback((e) => {
-    if (e.key === 'Enter') {
-      const lot = parseInt(e.target.value);
-      if (lot && lotData[lot] !== undefined) {
-        const buildingType = lotData[lot] >> 4;
-        if (buildingType === 0 || buildingType === Building.IDS.SPACEPORT) {
-          onSelected(lot);
-          onClose();
-          return;
-        }
-      }
-      setError(true);
-      setTimeout(() => {
-        setError(false);
-      }, 4000);
-    }
-  }, [lotData]);
+  const handleKeyDown = (event) => {
+    if (event.key === 'Enter' && selectedLotIndex) onComplete();
+  };
 
   return (
     <SelectionDialog
-      isCompletable={selection > 0}
+      isCompletable={selectedLotIndex > 0}
       onClose={onClose}
       onComplete={onComplete}
       open={open}
@@ -2036,6 +2036,8 @@ const LandingSelectionDialogContent = ({ asteroid, deliveryMode, initialSelectio
         <TextInputWithNote>
           <TextInput
             onKeyDown={handleKeyDown}
+            value={lotIndexInput}
+            onChange={event => setLotIndexInput(event.target.value)}
             placeholder="Specify Lot by Index..."
             type="number" />
           <TextInputNote error={!!error}>
@@ -2061,13 +2063,13 @@ const LandingSelectionDialogContent = ({ asteroid, deliveryMode, initialSelectio
                 {spaceports.map((entity) => (
                   <SelectionTableRow
                     key={entity._lotIndex}
-                    onClick={() => entity._authorization.status === 'allowed' && setSelection(entity._lotIndex)}
+                    onClick={() => { if (entity._authorization.status === 'allowed') { setLotIndexInput(''); setSelection(entity._lotIndex); } }}
                     disabledRow={entity._authorization.status !== 'allowed'}
                     selectedRow={entity._lotIndex === selection}>
                     <td>{formatters.buildingName(entity)}</td>
                     <td>{Building.TYPES[entity.Building?.buildingType].name}</td>
                     <td><LocationIcon /> {formatters.lotName(entity._lotIndex)}</td>
-                    <td>{formatTimer(Time.toRealDuration(entity?.Dock ? Dock.Entity.getGroundDelay(entity) : 0, crew?._timeAcceleration))}</td>
+                    <td>{formatTimer(Time.toRealDuration(entity?.Dock ? getDockGroundDelay(entity) : 0, crew?._timeAcceleration))}</td>
                     {deliveryMode && <td>{entity._distance} km</td>}
                   </SelectionTableRow>
                 ))}
@@ -2418,6 +2420,7 @@ const FilterWrapper = ({ children, isLimited }) => {
 
 const InventorySelectionDialogContent = ({
   asteroidId,
+  allowOtherEntity,
   excludeSites,
   otherEntity,
   otherInvSlot,
@@ -2430,7 +2433,8 @@ const InventorySelectionDialogContent = ({
   onClose,
   onSelected,
   open,
-  requirePresenceOfItemIds
+  requirePresenceOfItemIds,
+  excludedInventories = []
 }) => {
   const { crew } = useCrewContext();
 
@@ -2460,7 +2464,7 @@ const InventorySelectionDialogContent = ({
   }, [requirePresenceOfItemIds, itemIds, isSourcing, filterItemIds]);
   const { data: inventoryData, checking, isLoading: inventoriesLoading, isError: inventoriesError } = useAccessibleAsteroidInventories(
     otherLocation.lotIndex === 0 ? null : asteroidId,
-    { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds, excludeSites, itemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot }
+    { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds, excludeSites, itemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot, allowOtherEntity }
   );
 
   const inventories = useMemo(() => {
@@ -2470,6 +2474,7 @@ const InventorySelectionDialogContent = ({
       const access = entity._authorization;
       const control = entity._controlAuthorization;
       entity.Inventories.forEach((inv) => {
+        if (excludedInventories.some(selected => selected.id === entity.id && selected.label === entity.label && selected.slot === inv.slot)) return;
         const entityLotId = entity.Location.locations.find((l) => l.label === Entity.IDS.LOT)?.id;
         const entityLotIndex = Lot.toIndex(entityLotId);
 
@@ -2514,7 +2519,7 @@ const InventorySelectionDialogContent = ({
     });
 
     return display;
-  }, [inventoryData, itemIds, otherLocation, limitToControlled, isSourcing, requirePresenceOfItemIds, asteroidId]);
+  }, [inventoryData, itemIds, otherLocation, limitToControlled, isSourcing, requirePresenceOfItemIds, asteroidId, excludedInventories]);
 
   const onComplete = useCallback(() => {
     if (selection && !inventories.some((inventory) => inventory.key === selection && !inventory.disabled)) return;
@@ -3319,30 +3324,30 @@ const ExchangeSelectionDialogContent = ({
 //  FORMATTERS
 //
 
-export const getCapacityStats = (inventory, inventoryBonuses) => {
+export const getCapacityStats = (inventory, inventoryBonuses, inventoryV2 = false) => {
   const capacity = {
     mass: { max: 0, used: 0, reserved: 0 },
     volume: { max: 0, used: 0, reserved: 0 },
   }
   if (inventory?.status === Inventory.STATUSES.AVAILABLE) {
-    const { filledMass, filledVolume } = Inventory.getFilledCapacity(inventory.inventoryType, inventoryBonuses);
-    const inventoryConfig = Inventory.getType(inventory.inventoryType, inventoryBonuses);
+    const inventoryConfig = getInventoryDisplayCapacity(inventory, inventoryBonuses);
+    const { filledMass, filledVolume } = inventoryConfig;
     capacity.mass.max = filledMass;
     capacity.mass.isSoftMax = inventoryConfig?.massConstraint === Infinity;
     capacity.volume.max = filledVolume;
     capacity.volume.isSoftMax = inventoryConfig?.volumeConstraint === Infinity;
 
-    const { reservedMass, reservedVolume, mass, volume } = inventory || {};
+    const { mass, volume } = inventory || {};
     capacity.mass.used = (mass || 0);
-    capacity.mass.reserved = (reservedMass || 0);
+    capacity.mass.reserved = getCommittedCapacity(inventory, inventoryV2).mass;
     capacity.volume.used = (volume || 0);
-    capacity.volume.reserved = (reservedVolume || 0);
+    capacity.volume.reserved = getCommittedCapacity(inventory, inventoryV2).volume;
   }
   return capacity;
 }
 
-export const getCapacityUsage = (inventories, type, inventoryBonuses) => {
-  return getCapacityStats((inventories || []).find((i) => i.inventoryType === type), inventoryBonuses);
+export const getCapacityUsage = (inventories, type, inventoryBonuses, inventoryV2 = false) => {
+  return getCapacityStats((inventories || []).find((i) => i.inventoryType === type), inventoryBonuses, inventoryV2);
 }
 
 export const getRecipeRequirements = (inputsObj, inventory = null, recipeTally = 1, deliveryActions = []) => {
@@ -3362,9 +3367,9 @@ export const getRecipeRequirements = (inputsObj, inventory = null, recipeTally =
   })
 }
 
-export const getBuildingRequirements = (building, deliveryActions = []) => {
+export const getBuildingRequirements = (building, deliveryActions = [], construction) => {
   return getRecipeRequirements(
-    Building.CONSTRUCTION_TYPES[building?.Building?.buildingType]?.requirements || {},
+    (construction || Building.CONSTRUCTION_TYPES[building?.Building?.buildingType])?.requirements || {},
     (building?.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE), // TODO: should this be slot?
     1,
     deliveryActions
@@ -3390,12 +3395,13 @@ export const AsteroidImage = ({ asteroid, size }) => {
 }
 
 export const ShipImage = ({ shipType, iconBadge, iconBadgeColor, iconOverlay, iconOverlayColor, inventories, inventoryBonuses, showInventoryStatusForType, simulated, size = 'w150', backgroundSize = 'cover', style = {} }) => {
+  const inventoryV2 = useInventoryV2();
   useSpriteAtlases(SPRITE_ATLAS_GROUPS.ships);
 
   const shipAsset = Ship.TYPES[Math.abs(shipType)]; // abs for simulated ships
   if (!shipAsset) return null;
 
-  const capacity = getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses);
+  const capacity = getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses, inventoryV2);
   const spriteStyle = size === 'w150' ? getShipSpriteStyle(shipAsset.i, simulated) : null;
   return (
     <ShipThumbnailWrapper style={style}>
@@ -3422,12 +3428,13 @@ export const ShipImage = ({ shipType, iconBadge, iconBadgeColor, iconOverlay, ic
 };
 
 export const LotShipImage = ({ shipType, iconBadge, iconBadgeColor, iconOverlay, iconOverlayColor, inventories, inventoryBonuses, showInventoryStatusForType, size = 'w150', backgroundSize = 'cover', style = {} }) => {
+  const inventoryV2 = useInventoryV2();
   useSpriteAtlases(SPRITE_ATLAS_GROUPS.ships);
 
   const shipAsset = Ship.TYPES[Math.abs(shipType)]; // abs for simulated ships
   if (!shipAsset) return null;
 
-  const capacity = getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses);
+  const capacity = getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses, inventoryV2);
   const spriteStyle = size === 'w150' ? getLotShipSpriteStyle(shipAsset.i) : null;
   return (
     <ShipThumbnailWrapper style={style}>
@@ -3469,12 +3476,13 @@ export const BuildingImage = ({
   style,
   unfinished
 }) => {
+  const inventoryV2 = useInventoryV2();
   useSpriteAtlases(SPRITE_ATLAS_GROUPS.buildings);
 
   const buildingAsset = Building.TYPES[buildingType];
   if (!buildingAsset) return null;
 
-  const capacity = inventory ? getCapacityStats(inventory, inventoryBonuses) : getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses);
+  const capacity = inventory ? getCapacityStats(inventory, inventoryBonuses, inventoryV2) : getCapacityUsage(inventories, showInventoryStatusForType, inventoryBonuses, inventoryV2);
   const closerLimit = (capacity.volume.used + capacity.volume.reserved) / capacity.volume.max > (capacity.mass.used + capacity.mass.reserved) / capacity.mass.max ? 'volume' : 'mass';
   const spriteStyle = getBuildingSpriteStyle(buildingAsset.i, unfinished);
   return (
@@ -4124,7 +4132,7 @@ export const TransferDistanceDetails = ({ distance, timeBonus, distanceBonus }) 
         <Mouseoverable tooltip={(
           <FreeTransferNote>
             <div>Instant Transfer Radius</div>
-            <div>Transfers up to {radius.toFixed(1)}km are instantaneous, including your transport speed and distance bonuses.</div>
+            <div>Travel up to {radius.toFixed(1)}km is instantaneous, including your transport speed and distance bonuses. Material handling can still take time.</div>
           </FreeTransferNote>
         )}>
           <label><SurfaceTransferIcon /> {Math.round(distance)}km Away</label>
@@ -4321,7 +4329,7 @@ export const ResourceAmountSlider = ({ amount, extractionTime, min, max, resourc
   );
 };
 
-export const RecipeSlider = ({ amount, disabled, increment = 0.001, processingTime, min: rawMin, max: rawMax, overrideSliderLabel, setAmount }) => {
+export const RecipeSlider = ({ amount, disabled, increment = 0.001, processingTime, min: rawMin, max: rawMax, maxAvailable, overrideSliderLabel, setAmount }) => {
   const [focusOn, setFocusOn] = useState();
   const [mouseIn, setMouseIn] = useState(false);
 
@@ -4352,7 +4360,7 @@ export const RecipeSlider = ({ amount, disabled, increment = 0.001, processingTi
     if (cleansed.value() === null) cleansed = numeral(min);
 
     // apply max, then min, then single increment
-    if (cleansed.value() > max) cleansed = Math.min(max, cleansed.value());
+    if (cleansed.value() > max) cleansed = numeral(Math.min(max, cleansed.value()));
 
     // apply min / single increment
     if (cleansed.value() < min) cleansed = numeral(Math.max(min, increment));
@@ -4408,9 +4416,9 @@ export const RecipeSlider = ({ amount, disabled, increment = 0.001, processingTi
                   size="small"
                   style={{ marginLeft: 10, padding: 0, minWidth: 75 }}>Round</Button>
                 <Button
-                  disabled={amount === max}
-                  onClick={() => onSetAmount(max)}
-                  setRef={amount === max ? undefined : setCoachmarkRef(COACHMARK_IDS.actionDialogMaxRecipes)}
+                  disabled={amount === (maxAvailable ?? max) || (maxAvailable ?? max) <= 0}
+                  onClick={() => onSetAmount(maxAvailable ?? max)}
+                  setRef={amount === (maxAvailable ?? max) ? undefined : setCoachmarkRef(COACHMARK_IDS.actionDialogMaxRecipes)}
                   size="small"
                   style={{ marginLeft: 10, padding: 0, minWidth: 75 }}>Max</Button>
               </>
@@ -4880,12 +4888,14 @@ export const InventoryInputBlock = ({
   sublabel,
   ...props
 }) => {
+  const inventoryV2 = useInventoryV2();
+  const modules = useBuildingModules(entity);
   const inventory = useMemo(() => {
     if (entity?.Inventories && inventorySlot) {
-      return entity.Inventories.find((i) => i.slot === inventorySlot);
+      return withBuildingCapabilities(entity, modules.data).Inventories.find((i) => i.slot === inventorySlot);
     }
     return null;
-  }, [entity, inventorySlot]);
+  }, [entity, inventorySlot, modules.data]);
 
   const invConfig = useMemo(() => {
     if (inventory) {
@@ -4898,7 +4908,7 @@ export const InventoryInputBlock = ({
     const changeAlreadyApplied = (stage && ![actionStage.NOT_STARTED, actionStage.STARTING].includes(stage));
 
     if (inventory && !isSourcing) {
-      const capacity = getCapacityStats(inventory, inventoryBonuses);
+      const capacity = getCapacityStats(inventory, inventoryBonuses, inventoryV2);
       const postMass = capacity.mass.used + capacity.mass.reserved + (changeAlreadyApplied ? 0 : transferMass);
       const postVolume = capacity.volume.used + capacity.volume.reserved + (changeAlreadyApplied ? 0 : transferVolume);
       if (!capacity.mass.isSoftMax && (postMass > capacity.mass.max)) {
@@ -4909,7 +4919,7 @@ export const InventoryInputBlock = ({
       }
     }
     return false;
-  }, [transferMass, transferVolume, inventory, inventoryBonuses, stage]);
+  }, [transferMass, transferVolume, inventory, inventoryBonuses, stage, inventoryV2, isSourcing]);
 
   const params = useMemo(() => {
     const fullImageProps = {
@@ -4954,7 +4964,7 @@ export const InventoryInputBlock = ({
       sublabel={(
         <>
           {params.sublabel || fallbackSublabel}
-          {destinationOverloaded && <Overloaded>Over Capacity</Overloaded>}
+          {destinationOverloaded && <Overloaded>{inventoryV2 ? 'Over Capacity · Handling Applies' : 'Over Capacity'}</Overloaded>}
         </>
       )}
       {...props}
@@ -5118,9 +5128,10 @@ export const ShipTab = ({ pilotCrew, inventoryBonuses, ship, stage, deltas = {},
 };
 
 export const InventoryChangeCharts = ({ inventory, inventoryBonuses, deltaMass, deltaVolume, stage = null }) => {
+  const inventoryV2 = useInventoryV2();
   if (!inventory) return null;
 
-  const capacity = getCapacityStats(inventory, inventoryBonuses);
+  const capacity = getCapacityStats(inventory, inventoryBonuses, inventoryV2);
 
   // determine if current capacity is pre or post change (based on stage)
   let preDeltaMass, preDeltaVolume, postDeltaMass, postDeltaVolume;
@@ -5302,6 +5313,7 @@ const NotificationSettingsPrompt = ({ onFinished }) => {
 };
 
 export const ActionDialogFooter = ({
+  secondaryAction,
   buttonsLoading,
   crewAvailableTime,
   disabled,
@@ -5390,6 +5402,10 @@ export const ActionDialogFooter = ({
 
         <Spacer />
 
+        {secondaryAction && [actionStage.IN_PROGRESS, actionStage.READY_TO_COMPLETE].includes(displayStage) && (
+          <Button disabled={nativeBool(disabled || secondaryAction.disabled || submission?.busy)}
+            onClick={secondaryAction.onClick}>{secondaryAction.label}</Button>
+        )}
         {displayStage === actionStage.NOT_STARTED
           ? (
             <>

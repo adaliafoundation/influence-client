@@ -18,10 +18,10 @@ export const inventoryCandidateQuery = ({ inventoryTypes, productIds, isSourcing
 };
 
 // Apply slot and positive-amount checks before requesting any permission dependencies.
-export const selectInventoryCandidates = (entities, { inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot }) => entities
+export const selectInventoryCandidates = (entities, { inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot, allowOtherEntity }) => entities
   .map(entity => ({ ...entity, Inventories: (entity.Inventories || []).filter(inv => {
     if (inv.status !== Inventory.STATUSES.AVAILABLE || !inventoryTypes.includes(Number(inv.inventoryType))) return false;
-    if (entity.label === otherEntity?.label && Number(entity.id) === Number(otherEntity.id)
+    if (!allowOtherEntity && entity.label === otherEntity?.label && Number(entity.id) === Number(otherEntity.id)
       && (!otherInvSlot || inv.slot === otherInvSlot)) return false;
     if (isSourcing && !inv.mass) return false;
     return !productIds?.length || inv.contents?.some(item => item.amount > 0 && productIds.includes(Number(item.product)));
