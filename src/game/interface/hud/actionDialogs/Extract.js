@@ -73,7 +73,7 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
   const resourceId = currentExtraction?.resourceId || (baseline ? baselineResource : selectedCoreSample?.Deposit?.resource);
   const baselineOptions = useMemo(() => [{ label: 'Use a claim', value: 'claim' }, ...Object.values(Product.TYPES)
     .filter(product => product.i >= 1 && product.i <= 22 && Mining.canBaselineMine(Mining.getGlobalAbundancePpm(asteroid.Celestial.abundances, product.i)))
-    .map(product => ({ label: `${product.name} · baseline (25% reference rate)`, value: String(product.i) }))], [asteroid]);
+    .map(product => ({ label: `${product.name} - baseline`, value: String(product.i) }))], [asteroid]);
   const [sampleSelectorOpen, setSampleSelectorOpen] = useState(false);
   const [destinationSelectorOpen, setDestinationSelectorOpen] = useState(false);
 
@@ -486,7 +486,7 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
                       </SublabelBanner>
                     )
                 )
-                : baseline ? 'Unlimited baseline · 25% reference rate' : onchain ? 'Select a claim' : 'Sampled Deposit'
+                : baseline ? <>Unlimited baseline<br />25% reference rate</> : onchain ? 'Select a claim' : 'Sampled Deposit'
             }
             {...extraDepositProps} />
 

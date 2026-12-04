@@ -82,3 +82,36 @@ test.each(['RecruitAdalian', 'InitializeArvadian'])('%s checks an existing crew 
   await recheckTransactionAuthorization(key, { caller_crew: { ...crew, id: 0 }, station: dest }, recheck);
   expect(recheck).not.toHaveBeenCalled();
 });
+
+const { evaluateAuthorization } = require('./authorization');
+const permissionRecord = (label, id, components = {}) => ({
+  label, id, Control: null, PublicPolicies: [], WhitelistAgreements: [], WhitelistAccountAgreements: [],
+  PrepaidAgreements: [], ContractAgreements: [], ...components
+});
+test.each(['ProspectingStart', 'ProspectingSample'])('%s uses contract lot-access rules for the campaign origin', async key => {
+  const acting = permissionRecord(Entity.IDS.CREW, 136, { Crew: { delegatedTo: '0x123' } });
+  const lot = permissionRecord(Entity.IDS.LOT, Lot.toId(1, 1589198), {
+    UseLot: acting,
+    PrepaidAgreements: [{ permission: Permission.IDS.USE_LOT, permitted: acting,
+      endTime: 1728462361, noticeTime: 0, noticePeriod: 2592000 }]
+  });
+  const asteroid = permissionRecord(Entity.IDS.ASTEROID, 1);
+  const inventory = permissionRecord(Entity.IDS.BUILDING, 9, { Control: { controller: acting } });
+  const entities = [acting, lot, asteroid, inventory];
+  const recheck = jest.fn(async (method, args) => evaluateAuthorization({
+    method, args, entities, blockTime: 1796380000
+  }));
+  const vars = { caller_crew: acting, ...(key === 'ProspectingStart'
+    ? { origin: lot } : { campaign_origin: lot, origin: inventory }) };
+  expect((await recheckTransactionAuthorization(key, vars, recheck)).status).toBe('denied');
+  expect(recheck).toHaveBeenLastCalledWith('lotUsage', [acting, lot], [acting, lot]);
+  asteroid.PublicPolicies = [{ permission: Permission.IDS.USE_LOT }];
+  expect((await recheckTransactionAuthorization(key, vars, recheck)).status).toBe('allowed');
+  const tenant = permissionRecord(Entity.IDS.CREW, 137, { Crew: { delegatedTo: '0x456' } });
+  entities.push(tenant);
+  lot.UseLot = tenant;
+  lot.PrepaidAgreements = [{ permission: Permission.IDS.USE_LOT, permitted: tenant,
+    endTime: 1796381000, noticeTime: 0, noticePeriod: 0 }];
+  expect(await recheckTransactionAuthorization(key, vars, recheck))
+    .toMatchObject({ status: 'denied', reason: 'active-tenant-precedence' });
+});

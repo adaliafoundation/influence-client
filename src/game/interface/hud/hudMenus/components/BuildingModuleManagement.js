@@ -92,13 +92,11 @@ export default function BuildingModuleManagement({ building, state, canControl, 
               : <Button onClick={() => openGallery(slot)}>Add module</Button>}</div>
         </ModuleRow>;
       })}
-      <SectionHeader><small>Your built-in capability does not use a module slot.</small><Button disabled>Building upgrades · Coming later</Button></SectionHeader>
     </> : <>
       <GalleryNav><Button onClick={() => setGallery(false)}>Back to building</Button><div><Button disabled={types.length < 2} onClick={() => setIndex((index + types.length - 1) % types.length)}>← Previous</Button><span>{index + 1} / {types.length}</span><Button disabled={types.length < 2} onClick={() => setIndex((index + 1) % types.length)}>Next →</Button></div></GalleryNav>
       <Hero><div className="art"><BuildingModuleArtwork type={type} name={getModuleName(type)} /></div><div><small>BUILDING MODULE</small><h2>{getModuleName(type)}</h2><p>{getModuleDescription(type)}</p><small>1 expansion slot · {count} / {definition.max} installed</small><Button disabled={!!reason} onClick={install}>Install module</Button>{reason && <small>{reason}</small>}</div></Hero>
       <Rule><SectionHeader><h3>Building capability</h3><small>{next ? 'Current → With this module' : 'Current configuration'} · Before crew bonuses</small></SectionHeader><BuildingModuleMetrics metrics={[...metrics, usedSlots]} next={next && [...next, { ...usedSlots, value: usedSlots.value + 1, formatted: `${usedSlots.value + 1} / ${slots}` }]} /></Rule>
       <Rule><SectionHeader><h3>Construction materials</h3><small>{Object.keys(definition.inputs).length} products</small></SectionHeader><Materials>{Object.entries(definition.inputs).map(([id, amount]) => <div key={id}><ResourceThumbnail resource={Product.TYPES[id]} size="64px" /><div className="amount"><label>{Product.TYPES[id].name}</label><span>{formatResourceAmount(amount, Number(id))}</span></div></div>)}</Materials></Rule>
-      <SectionHeader><small>Supply materials from one or more inventories.</small><Button disabled={!!reason} onClick={install}>Install module</Button></SectionHeader>
     </>}
   </Details>, document.body);
 }

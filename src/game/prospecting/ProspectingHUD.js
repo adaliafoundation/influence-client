@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Asteroid, Entity, Lot, Product, Prospecting } from '@influenceth/sdk';
 import Button from '~/components/ButtonAlt';
+import AuthorizationNotice from '~/components/AuthorizationNotice';
 import ResourceThumbnail from '~/components/ResourceThumbnail';
 import SliderInput from '~/components/SliderInput';
 import Dropdown from '~/components/Dropdown';
@@ -262,12 +263,16 @@ export default function ProspectingHUD() {
               </Actions>
             </>
           )}
-          {chain.enabled && storage.unlocked && (!chain.campaign || chain.campaign.closed || Date.now() / 1000 >= chain.campaign.replaceableAt) && <Actions>
-            <Button size="small" onClick={chain.start} disabled={!crew?.id || chain.starting || chain.loading || p.busy ||
-              (chain.occupying && Date.now() / 1000 < chain.occupying.replaceableAt)}>
-              {chain.occupying ? 'Replace expired campaign' : 'Start campaign'}
-            </Button>
-          </Actions>}
+          {chain.enabled && storage.unlocked && (!chain.campaign || chain.campaign.closed || Date.now() / 1000 >= chain.campaign.replaceableAt) && <>
+            <AuthorizationNotice authorization={eligibility.originAccess}
+              deniedMessage="Lot Usage permission is required to start a campaign here. Renew your lease or choose a lot you can use." />
+            <Actions>
+              <Button size="small" onClick={chain.start} disabled={!crew?.id || eligibility.originAccess.status !== 'allowed' || chain.starting || chain.loading || p.busy ||
+                (chain.occupying && Date.now() / 1000 < chain.occupying.replaceableAt)}>
+                {chain.occupying ? 'Replace expired campaign' : 'Start campaign'}
+              </Button>
+            </Actions>
+          </>}
           {chain.enabled && chain.campaign && <>
             <Note>Campaign #{chain.campaign.id} · {chain.campaign.closed ? chain.campaign.status : 'Active'}
               {chain.campaign.claim?.id !== '0' && chain.campaign.closed && chain.campaign.claim?.id ? ` · Claim #${chain.campaign.claim.id}` : ''}</Note>

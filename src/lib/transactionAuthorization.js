@@ -13,8 +13,7 @@ const permissionChecks = {
   CreateSellOrder: [['exchange', P.LIMIT_SELL], ['storage', P.REMOVE_PRODUCTS]],
   FillSellOrder: [['exchange', P.BUY], ['destination', P.ADD_PRODUCTS]],
   SampleDepositStart: [['origin', P.REMOVE_PRODUCTS]],
-  ProspectingStart: [['origin', P.USE_LOT]],
-  ProspectingSample: [['campaign_origin', P.USE_LOT], ['origin', P.REMOVE_PRODUCTS]],
+  ProspectingSample: [['origin', P.REMOVE_PRODUCTS]],
   BaselineExtractResourceStart: [['extractor', P.EXTRACT_RESOURCES], ['destination', P.ADD_PRODUCTS]],
   RecruitAdalian: [['station', P.RECRUIT_CREWMATE]],
   InitializeArvadian: [['station', P.RECRUIT_CREWMATE]]
@@ -54,6 +53,13 @@ export const recheckTransactionAuthorization = async (key, vars, recheck) => {
     const refreshedCrew = result.entities?.find(entity => Authorization.sameEntity(entity, crew));
     if (result.status === 'allowed' && !Authorization.sameEntity(refreshedCrew?.Location?.location, location)) return checkingAuthorization;
     return result;
+  }
+
+  const campaignOrigin = { ProspectingStart: 'origin', ProspectingSample: 'campaign_origin' }[key];
+  if (campaignOrigin) {
+    const origin = vars[campaignOrigin];
+    const result = await recheck('lotUsage', [crew, origin], [crew, origin].filter(Boolean));
+    if (result.status !== 'allowed') return result;
   }
 
   for (const [field, permission] of permissionChecks[key] || []) {

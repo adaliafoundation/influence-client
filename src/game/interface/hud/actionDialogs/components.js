@@ -4322,7 +4322,7 @@ export const ResourceAmountSlider = ({ amount, extractionTime, min, max, resourc
       <SliderInput
         min={min}
         max={max}
-        increment={resource ? (0.1 / resource?.massPerUnit) : 1}
+        increment={1}
         onChange={setAmount}
         value={amount || 0} />
     </SliderWrapper>
