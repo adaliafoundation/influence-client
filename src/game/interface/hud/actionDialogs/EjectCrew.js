@@ -1,3 +1,5 @@
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getStationCapacity, withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import AuthorizationNotice from '~/components/AuthorizationNotice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Building, Crewmate, Ship, Station, Time } from '@influenceth/sdk';
@@ -173,10 +175,10 @@ const EjectCrew = ({ asteroid, origin, originLot, stationedCrews, manager, stage
               <MiniBarChart
                 color="#92278f"
                 label="Crewmate Count"
-                valueLabel={`${origin.Station.population - (targetCrew.Crew?.roster?.length || 0)} / ${Station.TYPES[origin.Station.stationType].cap}`}
-                value={(origin.Station.population - (targetCrew.Crew?.roster?.length || 0)) / Station.TYPES[origin.Station.stationType].cap}
+                valueLabel={`${origin.Station.population - (targetCrew.Crew?.roster?.length || 0)} / ${getStationCapacity(origin)}`}
+                value={(origin.Station.population - (targetCrew.Crew?.roster?.length || 0)) / getStationCapacity(origin)}
                 deltaColor="#f644fa"
-                deltaValue={-(targetCrew.Crew?.roster?.length || 0) / Station.TYPES[origin.Station.stationType].cap}
+                deltaValue={-(targetCrew.Crew?.roster?.length || 0) / getStationCapacity(origin)}
               />
             )}
           </div>
@@ -268,7 +270,9 @@ const Wrapper = (props) => {
   // NOTE: use props.origin for guests
   const originEntity = useMemo(() => props.origin || crew?.Location?.location, [crew?.Location?.location, props.origin]);
   const { data: allStationedCrews } = useStationedCrews(originEntity);
-  const { data: origin, isLoading: entityIsLoading } = useEntity(originEntity);
+  const { data: rawOrigin, isLoading: entityIsLoading } = useEntity(originEntity);
+  const originModules = useBuildingModules(rawOrigin);
+  const origin = withBuildingCapabilities(rawOrigin, originModules.data);
   const originLocation = useMemo(() => locationsArrToObj(origin?.Location?.locations || []), [origin]);
 
   // asteroid is origin's asteroid OR destination asteroid (if origin is ship in flight)

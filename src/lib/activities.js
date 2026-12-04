@@ -1112,6 +1112,34 @@ const activities = {
     // },
   },
 
+  DeliveryReturnStarted: {
+    getPrepopEntities: ({ data }) => ({ destination: data?.destination }),
+    getActionItem: ({ returnValues }, viewingAs, { destination = {} }) => {
+      const location = locationsArrToObj(destination?.Location?.locations || []);
+      return { icon: <SurfaceTransferIcon />, label: 'Returning Cargo', asteroidId: location.asteroidId,
+        lotId: location.lotId, locationDetail: getEntityName(destination),
+        onClick: ({ openDialog }) => openDialog('SURFACE_TRANSFER', { deliveryId: returnValues.delivery.id }) };
+    },
+    getActionItemFinishCall: item => caller_crew => ({ key: 'ReceiveDelivery',
+      vars: { delivery: item.event.returnValues.delivery, caller_crew } }),
+    getInvalidations: ({ event: { returnValues }, data }) => [returnValues.delivery,
+      data?.destination, ['actionItems'], ['entities', Entity.IDS.DELIVERY]].filter(Boolean),
+  },
+  ComponentUpdated_InventoryLogistics: {
+    getInvalidations: ({ event: { returnValues } }) => [returnValues.entity, ['actionItems']].filter(Boolean)
+  },
+  ComponentUpdated_LogisticsProduct: {
+    getInvalidations: ({ event: { returnValues } }) => [returnValues.entity].filter(Boolean)
+  },
+  ComponentUpdated_PendingFood: {
+    getInvalidations: ({ event: { returnValues } }) => [returnValues.entity].filter(Boolean)
+  },
+  InventoryAccountingMarked: {
+    getInvalidations: () => [['entities']]
+  },
+  ConstantRegistered: {
+    getInvalidations: () => [['constants']]
+  },
   DeliveryDumped: {
     getInvalidations: ({ event: { returnValues, version } }) => ([
       { ...returnValues.origin },
@@ -1327,6 +1355,7 @@ const activities = {
       { ...returnValues.processor },
       { ...returnValues.destination },
       returnValues.origin ? { ...returnValues.origin } : null, // (v1 only)
+      ...(returnValues.sources || []).map(source => source.inventory),
       ['actionItems']
     ]),
 
@@ -1463,7 +1492,7 @@ const activities = {
         // resourceId: returnValues.resource,
         locationDetail: getEntityName(extractor),
         onClick: ({ openDialog }) => {
-          openDialog('EXTRACT_RESOURCE');
+          openDialog('EXTRACT_RESOURCE', { extractorSlot: returnValues.extractorSlot });
         }
       };
     },
@@ -1857,7 +1886,8 @@ const activities = {
       const _location = locationsArrToObj(building?.Location?.locations || []);
       return [
         { ...returnValues.dryDock },
-        { ...returnValues.origin },
+        ...(returnValues.sources || []).map(source => source.inventory),
+        ...(returnValues.origin ? [returnValues.origin] : []),
         {
           ...returnValues.ship,
           newGroupEval: {
@@ -2467,6 +2497,34 @@ for (const name of ['ProspectingCampaignStarted', 'ProspectingSampleCommitted', 
     getInvalidations: ({ event: { returnValues } }) => [returnValues.origin, returnValues.lot,
       returnValues.deposit, returnValues.callerCrew].filter(Boolean).concat([['actionItems'], ['starterMissions'], ['prospectingHistory']]),
     getPrepopEntities: () => ({})
+  };
+}
+
+for (const [name, label] of Object.entries({
+  ModuleInstallationStarted: 'Module installation started',
+  BuildingModuleInstalled: 'Module installed',
+  ModuleInstallationCancelled: 'Module installation cancelled',
+  BuildingModuleDismantled: 'Module removed'
+})) {
+  activities[name] = {
+    getInvalidations: ({ event: { returnValues } }) => [returnValues.building, returnValues.callerCrew,
+      ...(returnValues.sources || []).map(source => source.inventory),
+      returnValues.destination, returnValues.delivery, ['buildingModules'], ['actionItems']].filter(Boolean),
+    getPrepopEntities: ({ event: { returnValues } }) => ({ building: returnValues.building }),
+    getLogContent: ({ event: { returnValues } }) => ({ icon: <ConstructIcon />,
+      content: <>{label} at <EntityLink {...returnValues.building} /></> }),
+    ...(name === 'ModuleInstallationStarted' ? {
+      getActionItem: ({ returnValues }, viewingAs, { building = {} }) => ({
+        icon: <ConstructIcon />, label: 'Module Installation',
+        ...locationsArrToObj(building.Location?.locations || []), locationDetail: getEntityName(building),
+        onClick: ({ openHudMenu }) => openHudMenu('BUILDING_ADMIN')
+      }),
+      getIsActionItemHidden: ({ returnValues }) => transactions => transactions.some(tx =>
+        ['ModuleInstallFinish', 'ModuleInstallCancel'].includes(tx.key) && tx.vars.building.id === returnValues.building.id
+        && String(tx.vars.operation_id) === String(returnValues.operationId)),
+      getActionItemFinishCall: ({ event: { returnValues } }) => caller_crew => ({ key: 'ModuleInstallFinish',
+        vars: { building: returnValues.building, operation_id: String(returnValues.operationId), caller_crew } })
+    } : {})
   };
 }
 

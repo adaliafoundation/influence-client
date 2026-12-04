@@ -1,8 +1,11 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import WarningAlert from '~/components/WarningAlert';
+import { getCommittedProductAmount, getStorageConfig } from '~/lib/inventoryLogistics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
-import { Asteroid, Crewmate, Inventory, Lot, Order, Permission, Product } from '@influenceth/sdk';
+import { Asteroid, Crewmate, Lot, Order, Permission, Product } from '@influenceth/sdk';
 
-import { InventoryIcon, SwayIcon, MarketBuyIcon, MarketSellIcon, LimitBuyIcon, LimitSellIcon, CancelLimitOrderIcon, LocationIcon, CloseIcon } from '~/components/Icons';
+import { WarningIcon, InventoryIcon, SwayIcon, MarketBuyIcon, MarketSellIcon, LimitBuyIcon, LimitSellIcon, CancelLimitOrderIcon, LocationIcon, CloseIcon } from '~/components/Icons';
 import Button from '~/components/ButtonAlt';
 import useCrewContext from '~/hooks/useCrewContext';
 import useLot from '~/hooks/useLot';
@@ -200,7 +203,8 @@ const MarketplaceOrder = ({
   preselect,
   ...props
 }) => {
-  const resource = Product.TYPES[resourceId] || {};
+  const inventoryV2 = useInventoryV2();
+  const resource = useMemo(() => Product.TYPES[resourceId] || {}, [resourceId]);
   const resourceByMass = !resource?.isAtomic;
   const { data: exchangeController } = useHydratedCrew(exchange.Control?.controller?.id);
 
@@ -569,9 +573,9 @@ const MarketplaceOrder = ({
 
   const buyInventoryLimit = useMemo(() => {
     if (mode === 'buy' && storageInventory) {
-      const invConfig = Inventory.getType(storageInventory.inventoryType, crew?._inventoryBonuses) || {};
+      const invConfig = getStorageConfig(storageInventory.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
 
-      let maxDueToMass = Infinity, maxDueToVolume = Infinity, maxDueToProduct = Infinity;
+      let maxDueToMass = Infinity, maxDueToVolume = Infinity, maxDueToProduct = inventoryV2 ? 2 ** 32 - 1 - amountInInventory : Infinity;
       if (invConfig.massConstraint) {
         maxDueToMass = invConfig.massConstraint - (storageInventory.mass + storageInventory.reservedMass);
         maxDueToMass = Math.floor(maxDueToMass / resource.massPerUnit);
@@ -589,14 +593,21 @@ const MarketplaceOrder = ({
           maxDueToProduct = 0;
         }
       }
-      return Math.min(maxDueToMass, maxDueToVolume, maxDueToProduct);
+      return Math.max(0, Math.min(maxDueToMass, maxDueToVolume, maxDueToProduct - (inventoryV2 ? getCommittedProductAmount(storageInventory, resourceId) : 0)));
     }
     return Infinity;
-  }, [amountInInventory, crew?._inventoryBonuses, mode, resource, storageInventory]);
+  }, [amountInInventory, crew?._inventoryBonuses, mode, resource, resourceId, storageInventory, inventoryV2]);
 
   const insufficientCapacity = useMemo(() => {
     return quantityToUnits(quantity) > buyInventoryLimit;
   }, [buyInventoryLimit, quantity]);
+
+  const duplicateBuyOrder = useMemo(() => inventoryV2 && !isCancellation && type === 'limit' && mode === 'buy'
+    && buyOrders.some(order => Number(order.crew?.id) === Number(crew?.id)
+      && order.storage?.label === storage?.label && Number(order.storage?.id) === Number(storage?.id)
+      && Number(order.storageSlot) === Number(storageInventory?.slot)
+      && Math.round(order.price * TOKEN_SCALE[TOKEN.SWAY]) === Math.round(limitPrice * TOKEN_SCALE[TOKEN.SWAY])),
+  [inventoryV2, isCancellation, type, mode, buyOrders, crew?.id, storage, storageInventory?.slot, limitPrice]);
 
   const [maxLabel, maxAmount] = useMemo(() => {
     if (type === 'limit' && !storageInventory) return [];
@@ -888,6 +899,10 @@ const MarketplaceOrder = ({
 
         </FlexSection>
 
+        {duplicateBuyOrder && <WarningAlert severity="warning" role="alert"><div><WarningIcon /></div>
+          <div>Cancel the existing buy order at this price and inventory before placing a replacement.</div>
+        </WarningAlert>}
+
         <ActionDialogStats
           stage={stage}
           stats={stats}
@@ -903,7 +918,7 @@ const MarketplaceOrder = ({
           (isCancellation && cancellationAuthorization(orderCrew, storage).status !== 'allowed') ||
           (!isCancellation && (
             !storageSelection || !quantity || !total
-            || exceedsOtherSide || insufficientAssets || insufficientCapacity
+            || exceedsOtherSide || insufficientAssets || insufficientCapacity || duplicateBuyOrder
             || !isPermitted
           ))
         }

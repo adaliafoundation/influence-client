@@ -1,3 +1,6 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import useBlockTime from '~/hooks/useBlockTime';
+import { hasInventoryObligations } from '~/lib/inventoryLogistics';
 import { useCallback, useMemo } from 'react';
 import { Inventory } from '@influenceth/sdk';
 
@@ -22,10 +25,13 @@ const UnplanBuilding = ({ asteroid, crew, lot, onSetAction, _disabled }) => {
     onSetAction('UNPLAN_BUILDING');
   }, [onSetAction]);
 
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
+
   const siteEmpty = useMemo(() => {
     const inv = (lot?.building?.Inventories || []).find((i) => Inventory.TYPES[i.inventoryType].category === Inventory.CATEGORIES.SITE);
-    return ((inv?.mass + inv?.reservedMass) === 0);
-  }, [lot?.building]);
+    return !!inv && !inv.mass && !hasInventoryObligations(inv, blockTime, inventoryV2);
+  }, [lot?.building, blockTime, inventoryV2]);
 
   const disabledReason = useMemo(() => {
     if (_disabled) return 'loading...';

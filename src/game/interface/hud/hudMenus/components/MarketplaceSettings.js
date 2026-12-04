@@ -1,3 +1,4 @@
+import { getExchangeProductCapacity } from '~/lib/buildingCapabilities';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Exchange, Product } from '@influenceth/sdk';
@@ -152,12 +153,12 @@ const MarketplaceSettings = ({ marketplace }) => {
   const [productList, productListLength] = useMemo(() => {
     const l = [];
     let len = 0;
-    for (let i = 0; i < Exchange.TYPES[exchange.exchangeType].productCap; i++) {
+    for (let i = 0; i < getExchangeProductCapacity(marketplace); i++) {
       len += products[i] ? 1 : 0;
       l.push(products[i] || null);
     }
     return [l, len];
-  }, [exchange.exchangeType, products]);
+  }, [marketplace, products]);
 
   const isDirty = useMemo(() => (
     makerFee !== exchange.makerFee / 100
@@ -220,7 +221,7 @@ const MarketplaceSettings = ({ marketplace }) => {
         <InputBlock>
           <label>
             <div>Listed Products</div>
-            <span>{productListLength} / {Exchange.TYPES[exchange.exchangeType].productCap}</span>
+            <span>{productListLength} / {getExchangeProductCapacity(marketplace)}</span>
           </label>
           <div>
             <div style={{ marginTop: 6 }}>

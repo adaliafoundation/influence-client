@@ -6,7 +6,7 @@ const ThumbnailWithData = styled.div`
   display: flex;
   flex: 1;
   position: relative;
-  & > label {
+  & > label, & > .asset-details {
     flex: 1;
     font-size: 14px;
     padding-left: 15px;

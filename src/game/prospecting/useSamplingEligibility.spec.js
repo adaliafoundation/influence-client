@@ -1,3 +1,4 @@
+jest.mock('~/hooks/useSimulationEnabled', () => () => false, { virtual: true });
 import { act, renderHook } from '@testing-library/react';
 import { Entity, Extractor, Lot, Permission } from '@influenceth/sdk';
 import { evaluateAuthorization, loadAuthorization } from '../../lib/authorization';

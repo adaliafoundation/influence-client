@@ -1,3 +1,4 @@
+import { getEffectiveLastFed } from '../lib/inventoryLogistics';
 import { useMemo } from 'react';
 import styled from 'styled-components';
 import { Crew, Time } from '@influenceth/sdk';
@@ -31,7 +32,7 @@ const LiveFoodStatus = ({ crew, fontSize, onClick, ...props }) => {
   const { data: TIME_ACCELERATION } = useConstants('TIME_ACCELERATION');
 
   const [percentage, isRationing] = useMemo(() => {
-    const lastFedAgo = Time.toGameDuration(blockTime - (crew?.Crew?.lastFed || 0), parseInt(TIME_ACCELERATION) || 1);
+    const lastFedAgo = Time.toGameDuration(blockTime - (getEffectiveLastFed(crew, blockTime)), parseInt(TIME_ACCELERATION) || 1);
     return (blockTime > 0 && typeof lastFedAgo === 'number')
       ? [
         Math.round(100 * Crew.getCurrentFoodRatio(lastFedAgo, crew._foodBonuses?.consumption)),

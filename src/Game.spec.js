@@ -49,7 +49,7 @@ jest.mock('~/lib/starterPacks', () => ({ STARTER_PACK_CHECKOUT_PARAM: 'checkout'
 jest.mock('~/lib/graphics/quality', () => ({ getGraphicsDefaults: jest.fn() }), { virtual: true });
 jest.mock('~/hooks/useServiceWorker', () => ({ __esModule: true, default: () => ({}) }), { virtual: true });
 jest.mock('~/hooks/useSession', () => ({ __esModule: true, default: () => ({ authenticated: true }) }), { virtual: true });
-jest.mock('~/hooks/useStore', () => ({ __esModule: true, default: selector => selector({ graphics: { autodetect: false } }) }), { virtual: true });
+jest.mock('~/hooks/useStore', () => ({ __esModule: true, default: selector => selector({ graphics: { autodetect: false }, dispatchDialogMounted: jest.fn() }) }), { virtual: true });
 jest.mock('./gtm', () => ({ initializeTagManager: jest.fn() }));
 jest.mock('detect-gpu', () => ({ getGPUTier: () => new Promise(() => {}) }));
 

@@ -1,3 +1,5 @@
+import useBuildingModules from './useBuildingModules';
+import { withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import { useMemo } from 'react';
 import { useQuery, useQueryClient,  } from '@tanstack/react-query';
 import { Entity, Lot, Ship } from '@influenceth/sdk';
@@ -74,6 +76,8 @@ const useLot = (rawLotId) => {
   const { data: deposits, isLoading: depositsLoading, dataUpdatedAt: dUpdatedAt } = useLotEntities(lotId, Entity.IDS.DEPOSIT, !!lotDataPrepopped);
   const { data: ships, isLoading: shipsLoading, dataUpdatedAt: sUpdatedAt} = useLotEntities(lotId, Entity.IDS.SHIP, !!lotDataPrepopped);
 
+  const selectedBuilding = buildings?.find(building => building.Building.status > 0);
+  const modules = useBuildingModules(selectedBuilding);
   const isLoading = lotEntity?.uuid && (lotIsLoading || lotDataIsLoading || asteroidLoading || buildingsLoading || depositsLoading || shipsLoading);
   const objArrDataUpdatedAt = Math.max(bUpdatedAt, dUpdatedAt, lUpdatedAt, sUpdatedAt);
   const data = useMemo(() => {
@@ -84,7 +88,7 @@ const useLot = (rawLotId) => {
     const activePrepaidAgreement = getActiveUseLotAgreement(prepaidAgreements, blockTime);
     const expiredPrepaidAgreement = getExpiredUseLotAgreement(prepaidAgreements, blockTime);
     const tenant = lotPermissions?.UseLot?.tenant;
-    const building = (buildings || []).find((e) => e.Building.status > 0);
+    const building = withBuildingCapabilities(selectedBuilding, modules.data);
     const depositsToShow = (deposits || []).filter((e) => e.Deposit.status > 0);// && !(e.Deposit.status === Deposit.STATUSES.USED && e.Deposit.remainingYield === 0));
     const shipsToShow = (ships || []).filter((s) => [Ship.STATUSES.UNDER_CONSTRUCTION, Ship.STATUSES.AVAILABLE].includes(s.Ship.status));
     const surfaceShip = !building && shipsToShow.find((e) => e.Ship.status === Ship.STATUSES.AVAILABLE && e.Location.location.label === Entity.IDS.LOT);
@@ -123,7 +127,7 @@ const useLot = (rawLotId) => {
       PrepaidAgreementAuctionSet: asteroid?.PrepaidAgreementAuctionSet,
       PrepaidPolicies: asteroid?.PrepaidPolicies || [],
     };
-  }, [lotEntity, lotId, lot, lotPermissions, asteroidPermissions, isLoading, asteroid, blockTime, buildings, deposits, ships, objArrDataUpdatedAt]);
+  }, [lotEntity, lotId, lot, lotPermissions, asteroidPermissions, isLoading, asteroid, blockTime, buildings, deposits, ships, objArrDataUpdatedAt, selectedBuilding, modules.data]);
 
   return useMemo(() => ({ data, isLoading }), [data, isLoading]);
 };

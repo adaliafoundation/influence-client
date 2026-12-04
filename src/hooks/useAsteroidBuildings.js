@@ -1,3 +1,4 @@
+import useSimulationEnabled from './useSimulationEnabled';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Building, Entity } from '@influenceth/sdk';
@@ -7,12 +8,13 @@ import api from '~/lib/api';
 import { entitiesCacheKey } from '~/lib/cacheKey';
 
 const useAsteroidBuildings = (asteroidId, reqComponent = 'Building', reqOneOfPermissions = null) => {
+  const simulation = useSimulationEnabled();
   const { crew, crewCan } = useCrewContext();
 
   const { data: allData, dataUpdatedAt, isLoading, refetch } = useQuery({
-    queryKey: entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: Number(asteroidId), hasComponent: reqComponent, status: Building.CONSTRUCTION_STATUSES.OPERATIONAL }),
+    queryKey: [...entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: Number(asteroidId), hasComponent: reqComponent, status: Building.CONSTRUCTION_STATUSES.OPERATIONAL }), ...(simulation ? ['simulation'] : [])],
     queryFn: () => api.getBuildingsWithComponent(asteroidId, reqComponent),
-    enabled: !!asteroidId && !!reqComponent
+    enabled: !!asteroidId && !!reqComponent && !simulation
   });
 
   const perms = useMemo(() =>

@@ -1,5 +1,13 @@
+import useBlockTime from '~/hooks/useBlockTime';
+import useSourceArrivals from '~/hooks/useSourceArrivals';
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { withBuildingCapabilities } from '~/lib/buildingCapabilities';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import useConstants from '~/hooks/useConstants';
+import ConfirmationDialog from '~/components/ConfirmationDialog';
+import { getCommittedProductAmount, getStorageConfig, hasDeliveryReturnInventory } from '~/lib/inventoryLogistics';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Asteroid, Crewmate, Inventory, Lot, Permission, Product } from '@influenceth/sdk';
+import { Asteroid, Crewmate, Delivery, Inventory, Lot, Permission, Product } from '@influenceth/sdk';
 import styled from 'styled-components';
 
 import { CheckIcon, CloseIcon, ForwardIcon, InventoryIcon, LocationIcon, RouteIcon, SurfaceTransferIcon, WarningOutlineIcon } from '~/components/Icons';
@@ -68,6 +76,10 @@ const SurfaceTransfer = ({
   stage,
   ...props
 }) => {
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
+  const { data: deliveryCutover } = useConstants('INVENTORY_V2_DELIVERY_CUTOVER');
+  const [confirmingReturn, setConfirmingReturn] = useState(false);
   const { crew: currentCrew, authorize, crewCan: currentCrewCan } = useCrewContext();
   const createAlert = useStore(s => s.dispatchAlertLogged);
 
@@ -176,7 +188,7 @@ const SurfaceTransfer = ({
 
   useEffect(() => {
     if (stage === actionStage.NOT_STARTED && originInventory) {
-      const destInvConfig = (Inventory.getType(destinationInventory?.inventoryType, crew?._inventoryBonuses) || {});
+      const destInvConfig = (getStorageConfig(destinationInventory?.inventoryType, crew?._inventoryBonuses, inventoryV2) || {});
       const destInvConstraints = destInvConfig.productConstraints;
 
       // cap selectedItems to originInventory contents and destinationInventory constraints
@@ -187,17 +199,17 @@ const SurfaceTransfer = ({
           ? (Object.keys(destInvConstraints).includes(`${product}`) ? (destInvConstraints[product] === 0 ? Infinity : destInvConstraints[product]) : 0)
           : Infinity;
         const inDestInv = ((destinationInventory?.contents || []).find((c) => Number(c.product) === Number(product))?.amount || 0);
-        const inDestTransit = (destDeliveryManager.currentDeliveryActions || [])
+        const inDestTransit = inventoryV2 ? getCommittedProductAmount(destinationInventory, product) : (destDeliveryManager.currentDeliveryActions || [])
           .filter((d) => d.status !== 'FINISHED')
           .reduce((acc, d) => acc + ((d.action.contents.find((c) => Number(c.product) === Number(product))?.amount) || 0), 0);
-        const receiveConstraint = Math.max(0, inDestMax - inDestInv - inDestTransit);
+        const receiveConstraint = Math.max(0, Math.min(inDestMax, inventoryV2 ? 2 ** 32 - 1 : Infinity) - inDestInv - inDestTransit);
 
         const maxProduct = Math.min(selectedItems[product], sendConstraint, receiveConstraint);
         return maxProduct > 0 ? { ...acc, [product]: maxProduct } : acc;
       }, {});
 
       // if one item selected and it is over the total mass / volume constraint, also cap (i.e. useful for propellant)
-      if (Object.keys(validated).length === 1) {
+      if (!inventoryV2 && Object.keys(validated).length === 1) {
         const product = Object.keys(validated)[0];
         const massConstraint = destInvConfig.massConstraint - ((destinationInventory?.mass || 0) + (destinationInventory?.reservedMass || 0));
         const volumeConstraint = destInvConfig.volumeConstraint - ((destinationInventory?.volume || 0) + (destinationInventory?.reservedVolume || 0));
@@ -209,17 +221,21 @@ const SurfaceTransfer = ({
         }
       }
 
-      setSelectedItems(validated);
+      setSelectedItems(previous => Object.keys(previous).length === Object.keys(validated).length
+        && Object.keys(validated).every(product => previous[product] === validated[product]) ? previous : validated);
     }
   }, [
     crew?._inventoryBonuses,
     originInventory,
     destinationInventory,
     destDeliveryManager.currentDeliveryActions,
-    transferSelectorOpen
+    transferSelectorOpen,
+    selectedItems,
+    stage,
+    inventoryV2
   ]);
 
-  const [transportDistance, transportTime] = useMemo(() => {
+  const [transportDistance, travelTime] = useMemo(() => {
     if (!asteroid?.id || !originLot?.id || !destinationLot?.id) return [0, 0];
     const originLotIndex = Lot.toIndex(originLot?.id);
     const destinationLotIndex = Lot.toIndex(destinationLot?.id);
@@ -234,6 +250,23 @@ const SurfaceTransfer = ({
     );
     return [transportDistance, formatTimeRequirements(transportTime)];
   }, [asteroid?.id, originLot?.id, destinationLot?.id, crewDistBonus, crewTravelBonus, crew?._timeAcceleration]);
+
+  const originModules = useBuildingModules(origin);
+  const transferItems = useMemo(() => Object.entries(selectedItems).map(([product, amount]) => ({ product: Number(product), amount })), [selectedItems]);
+  const transferSupplies = {
+    sources: !currentDelivery && origin && originInventory && transferItems.length
+      ? [{ inventory: { id: origin.id, label: origin.label }, slot: originInventory.slot, items: transferItems }] : [],
+    entities: [withBuildingCapabilities(origin, originModules.data)]
+  };
+  const handling = useSourceArrivals({ supplies: transferSupplies, asteroidId: asteroid?.id, lotId: originLot?.id,
+    crew, now: blockTime, travelBonus: crewTravelBonus.totalBonus, distanceBonus: crewDistBonus.totalBonus,
+    destination: currentDelivery ? undefined : destination, destinationSlot: destinationInventory?.slot,
+    outputs: transferItems });
+  const handlingPending = !currentDelivery && inventoryV2 && originModules.modulesEnabled && origin && !originModules.data;
+  const transportTime = useMemo(() => formatTimeRequirements(currentDelivery?.finishTime && currentDelivery?.startTime
+    ? currentDelivery.finishTime - currentDelivery.startTime
+    : (travelTime?.total || 0) + handling.duration + handling.outputHandling),
+  [currentDelivery?.finishTime, currentDelivery?.startTime, travelTime?.total, handling.duration, handling.outputHandling]);
 
   const { totalMass, totalVolume } = useMemo(() => {
     return Object.keys(selectedItems).reduce((acc, resourceId) => {
@@ -269,9 +302,9 @@ const SurfaceTransfer = ({
     {
       label: 'Task Duration',
       value: formatTimer(transportTime?.total || 0),
-      direction: getBonusDirection(crewTravelBonus),
+      direction: inventoryV2 ? 0 : getBonusDirection(crewTravelBonus),
       isTimeStat: true,
-      tooltip: (
+      tooltip: !inventoryV2 && (
         <TimeBonusTooltip
           bonus={crewTravelBonus}
           title="Transport Time"
@@ -285,32 +318,32 @@ const SurfaceTransfer = ({
       direction: 0
     },
     {
-      label: 'Transfered Mass',
+      label: 'Transferred Mass',
       value: `${formatMass(totalMass)}`,
       direction: 0
     },
     {
-      label: 'Transfered Volume',
+      label: 'Transferred Volume',
       value: `${formatVolume(totalVolume)}`,
       direction: 0
     },
-  ]), [totalMass, totalVolume, transportDistance, transportTime?.total]);
+  ]), [totalMass, totalVolume, transportDistance, transportTime?.total, inventoryV2, crewTravelBonus]);
 
   const willBeOverCapacity = useMemo(() => {
     if (![actionStage.NOT_STARTED, actionStage.STARTING].includes(stage)) return false;
 
-    const destInventoryConfig = Inventory.getType(destinationInventory?.inventoryType, crew?._inventoryBonuses) || {};
+    const destInventoryConfig = getStorageConfig(destinationInventory?.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
     if (destinationInventory) {
       destInventoryConfig.massConstraint -= ((destinationInventory.mass || 0) + (destinationInventory.reservedMass || 0));
       destInventoryConfig.volumeConstraint -= ((destinationInventory.volume || 0) + (destinationInventory.reservedVolume || 0));
     }
     return (totalMass > destInventoryConfig.massConstraint) || (totalVolume > destInventoryConfig.volumeConstraint);
-  }, [crew?._inventoryBonuses, destinationInventory, stage, totalMass, totalVolume]);
+  }, [crew?._inventoryBonuses, destinationInventory, stage, totalMass, totalVolume, inventoryV2]);
 
   const onStartDelivery = useCallback(() => {
-    if (checkingDestinationAccess) return;
+    if (checkingDestinationAccess || handlingPending || handling.error) return;
     if (willBeOverCapacity) {
-      const destInventoryConfig = Inventory.getType(destinationInventory?.inventoryType, crew?._inventoryBonuses) || {};
+      const destInventoryConfig = getStorageConfig(destinationInventory?.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
       createAlert({
         type: 'GenericAlert',
         level: 'warning',
@@ -328,7 +361,7 @@ const SurfaceTransfer = ({
       contents: selectedItems,
       price: sway
     }, { asteroidId: asteroid?.id, lotId: originLot?.id });
-  }, [crew?._inventoryBonuses, packageDelivery, startDelivery, originInventory, destinationInventory, selectedItems, sway, checkingDestinationAccess, senderHasDestPerm, origin, destination, asteroid?.id, originLot?.id, willBeOverCapacity]);
+  }, [crew?._inventoryBonuses, packageDelivery, startDelivery, originInventory, destinationInventory, selectedItems, sway, checkingDestinationAccess, senderHasDestPerm, origin, destination, asteroid?.id, originLot?.id, willBeOverCapacity, inventoryV2, handlingPending, handling.error]);
 
   const onFinishDelivery = useCallback(() => {
     return finishDelivery(deliveryId, {
@@ -338,6 +371,7 @@ const SurfaceTransfer = ({
   }, [finishDelivery, deliveryId, asteroid?.id, destinationLot?.id]);
 
   const onCancelDelivery = useCallback(() => {
+    setConfirmingReturn(false);
     cancelDelivery(deliveryId, {
       asteroidId: asteroid?.id,
       lotId: destinationLot?.id,
@@ -368,8 +402,16 @@ const SurfaceTransfer = ({
         overrideColor = theme.colors.main;
       }
     }
+    if (currentDelivery?.isReturning) status = 'Returning to Sender';
     return { overrideColor, status, stage };
-  }, [crew, currentCrewHasOriginPerms, currentDeliveryAction?.status, destination, isP2P, stage]);
+  }, [crew, currentCrewHasOriginPerms, currentDeliveryAction?.status, destination, isP2P, stage, currentDelivery?.isReturning]);
+
+  const canReturn = inventoryV2 && deliveryCutover != null && deliveryId > 0
+    && BigInt(deliveryId) > deliveryCutover && currentDelivery?.status === Delivery.STATUSES.SENT
+    && hasDeliveryReturnInventory(origin, currentDelivery.originSlot)
+    && currentCrew?._location?.lotId > 0 && currentCrew?._location?.asteroidId === asteroid?.id
+    && currentCrewCan(Permission.IDS.REMOVE_PRODUCTS, destination)
+    && currentCrewCan(Permission.IDS.ADD_PRODUCTS, origin);
 
   const finalizeActions = useMemo(() => {
     if (currentDeliveryAction?.status === 'PACKAGED') {
@@ -600,6 +642,9 @@ const SurfaceTransfer = ({
           </>
         )}
 
+        {stage === actionStage.NOT_STARTED && transferItems.length > 0 && origin && destination && handling.error && (
+          <WarningAlert>{handling.error}</WarningAlert>
+        )}
         <ActionDialogStats
           stage={stage}
           stats={stats}
@@ -607,9 +652,13 @@ const SurfaceTransfer = ({
 
       </ActionDialogBody>
 
+      {confirmingReturn && <ConfirmationDialog title="Return cargo to sender?" isTransaction
+        body="The cargo will complete its outward journey and travel back to the sender. Handling is charged at the origin again. Previously booked handling is not refunded."
+        confirmText="Return cargo" onConfirm={onCancelDelivery} onReject={() => setConfirmingReturn(false)} />}
       <ActionDialogFooter
+        secondaryAction={canReturn ? { label: 'Return to sender', onClick: () => setConfirmingReturn(true) } : undefined}
         disabled={stage === actionStage.NOT_STARTED
-          ? (checkingDestinationAccess || totalMass === 0 || !destination || !origin || willBeOverCapacity || !currentCrewCan(Permission.IDS.REMOVE_PRODUCTS, origin))
+          ? (checkingDestinationAccess || handlingPending || !!handling.error || totalMass === 0 || !destination || !origin || willBeOverCapacity || !currentCrewCan(Permission.IDS.REMOVE_PRODUCTS, origin))
           : (currentDeliveryAction?.status === 'PACKAGED' && !(crew?._location?.lotId && crew?._location?.asteroidId === asteroid?.id))
         }
         goLabel="Transfer"

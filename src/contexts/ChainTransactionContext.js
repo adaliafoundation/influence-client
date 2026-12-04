@@ -7,13 +7,15 @@ import { recheckTransactionAuthorization } from '~/lib/transactionAuthorization'
 import { observeNativeMissionCall } from '~/lib/missionObservation';
 import { assertColonizationMissionOperation, colonizationMissionsQueryKey } from '~/lib/colonizationMissions';
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Address, Asteroid, Entity, Order, Permission, System } from '@influenceth/sdk';
+import { Address, Asteroid, Entity, Logistics, Order, Permission, System } from '@influenceth/sdk';
 import { isEqual, get } from 'lodash';
 import { useQueryClient } from '@tanstack/react-query';
 import { hash, num, shortString, uint256 } from 'starknet';
 
 import { appConfig } from '~/appConfig';
 import TransactionFeePrompt from '~/components/TransactionFeePrompt';
+import LogisticsPrompt from '~/components/LogisticsPrompt';
+import { quoteTransactionLogistics } from '~/lib/transactionLogistics';
 import useActivitiesContext from '~/hooks/useActivitiesContext';
 import useCrewContext from '~/hooks/useCrewContext';
 import useSession from '~/hooks/useSession';
@@ -133,6 +135,11 @@ const customConfigs = {
   ChangeName: { equalityTest: ['entity.id', 'entity.label'] },
   ConfigureExchange: { equalityTest: ['exchange.id'] },
   ConfigurePrepaidAuction: { equalityTest: ['asteroid.id'] },
+
+  ModuleInstallStart: { equalityTest: ['building.id'] },
+  ModuleInstallFinish: { equalityTest: ['building.id', 'operation_id'] },
+  ModuleInstallCancel: { equalityTest: ['building.id', 'operation_id'] },
+  ModuleDismantle: { equalityTest: ['building.id', 'slot'] },
 
   ConstructionAbandon: { equalityTest: ['building.id'] },
   ConstructionDeconstruct: { equalityTest: ['building.id'] },
@@ -686,6 +693,25 @@ export function ChainTransactionProvider({ children }) {
 
   const [promptingTransaction, setPromptingTransaction] = useState(false);
   const [feePrompt, setFeePrompt] = useState();
+  const [logisticsPrompt, setLogisticsPrompt] = useState();
+  const logisticsPromptRef = useRef();
+  const requestLogisticsPermission = useCallback(delay => new Promise(resolve => {
+    logisticsPromptRef.current?.(false);
+    logisticsPromptRef.current = resolve;
+    setLogisticsPrompt({ delay });
+  }), []);
+  const resolveLogisticsPrompt = useCallback(accepted => {
+    logisticsPromptRef.current?.(accepted);
+    logisticsPromptRef.current = undefined;
+    setLogisticsPrompt(undefined);
+  }, []);
+  useEffect(() => {
+    setLogisticsPrompt(undefined);
+    return () => {
+      logisticsPromptRef.current?.(false);
+      logisticsPromptRef.current = undefined;
+    };
+  }, [accountAddress]);
   const [fundingRequirement, setFundingRequirement] = useState(null);
   const [nonce, setNonce] = useState();
   const sponsorshipUnavailableRef = useRef(false);
@@ -840,6 +866,18 @@ export function ChainTransactionProvider({ children }) {
       await ensureAccountDeployed({ allowSponsorship: !!eligibility?.deployment });
       accountIsDeployed = true;
     }
+    const logistics = await quoteTransactionLogistics({ account: walletAccount, provider, calls,
+      dispatcher: appConfig.get('Starknet.Address.dispatcher'), escrow: appConfig.get('Starknet.Address.escrow') });
+    if (logistics) {
+      if (!options.prepareFee && Logistics.requiresConfirmation(logistics.delay) && !await requestLogisticsPermission(logistics.delay)) {
+        const error = new Error('Inventory handling approval cancelled.');
+        error.suppressTransactionFailure = true;
+        throw error;
+      }
+      options.assertCurrent?.();
+      if (walletAccountRef.current !== walletAccount) throw new Error('Account changed. Review the action again.');
+      calls = logistics.calls;
+    }
     const transactionAccount = await getTransactionAccount(walletAccountRef.current, calls, options);
     const paidPrivy = !allowSponsorship && walletCapabilities.requiresSponsoredTransactions;
     const paymasterConfigured = !paidPrivy && walletCapabilities.requiresSponsoredTransactions
@@ -952,6 +990,7 @@ export function ChainTransactionProvider({ children }) {
     isDeployed,
     paymasterTokens,
     requestFeePermission,
+    requestLogisticsPermission,
     walletCapabilities.requiresSponsoredTransactions,
     walletCapabilities.usesClientRawSigning
   ]);
@@ -1587,6 +1626,8 @@ export function ChainTransactionProvider({ children }) {
       dismissFunding: () => setFundingRequirement(null)
     }}>
       {children}
+      {logisticsPrompt && <LogisticsPrompt delay={logisticsPrompt.delay}
+        onConfirm={() => resolveLogisticsPrompt(true)} onReject={() => resolveLogisticsPrompt(false)} />}
       {feePrompt && (
         <TransactionFeePrompt
           accountAddress={accountAddress}

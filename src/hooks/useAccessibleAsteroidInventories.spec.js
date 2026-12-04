@@ -5,6 +5,7 @@ const React = require('react');
 const { renderHook, waitFor } = require('@testing-library/react');
 const { QueryClient, QueryClientProvider } = require('@tanstack/react-query');
 const { Entity, Inventory } = require('@influenceth/sdk');
+jest.mock('./useSimulationEnabled', () => jest.fn(() => false));
 jest.mock('./useStore', () => selector => selector({ dispatchAlertLogged: jest.fn() }));
 jest.mock('../lib/errorReporting', () => ({ reportFailure: jest.fn() }));
 jest.mock('~/hooks/useCrewContext', () => jest.fn(), { virtual: true });
@@ -79,4 +80,17 @@ test('controller-only selection skips access checks for known foreign inventorie
   const { result } = setup({ limitToControlled: true });
   await waitFor(() => expect(result.current.isLoading).toBe(false));
   expect(authorize.mock.calls.every(([method]) => method === 'controls')).toBe(true);
+});
+
+test('training inventory discovery stays local and applies the same stock filters', async () => {
+  require('./useSimulationEnabled').mockReturnValue(true);
+  const client = new QueryClient();
+  client.setQueryData(['entities', Entity.IDS.BUILDING, { asteroidId: 1, hasComponent: 'Inventories' }, 'simulation'], [entity(1), entity(2, [])]);
+  client.setQueryData(['entities', Entity.IDS.SHIP, { asteroidId: 1, hasComponent: 'Inventories', isOnSurface: true, status: require('@influenceth/sdk').Ship.STATUSES.AVAILABLE }, 'simulation'], []);
+  const wrapper = ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  const { result } = renderHook(() => useInventories(1, { isSourcing: true, productIds: [7] }), { wrapper });
+  expect(result.current.data.map(e => e.id)).toEqual([1]);
+  expect(api.getAsteroidBuildingInventoryCandidates).not.toHaveBeenCalled();
+  expect(api.getAsteroidShipInventoryCandidates).not.toHaveBeenCalled();
+  require('./useSimulationEnabled').mockReturnValue(false);
 });

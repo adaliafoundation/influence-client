@@ -1,3 +1,4 @@
+import { getEffectiveLastFed, hasOpenBuyOrders } from '~/lib/inventoryLogistics';
 import { useCallback, useMemo } from 'react';
 import { Crew, Time } from '@influenceth/sdk';
 
@@ -16,7 +17,7 @@ const isVisible = ({ blockTime, crew, crewedShip, ship }) => {
 
     // hide if food is not low
     if (blockTime > 0 && crew) {
-      const lastFedAgo = Time.toGameDuration(blockTime - (crew.Crew?.lastFed || 0), parseInt(crew._timeAcceleration) || 1);
+      const lastFedAgo = Time.toGameDuration(blockTime - (getEffectiveLastFed(crew, crew?._now || Date.now() / 1000)), parseInt(crew._timeAcceleration) || 1);
       const foodRatio = Crew.getCurrentFoodRatio(lastFedAgo, crew._foodBonuses?.consumption);
       if (foodRatio > 0.5) return false;
     }
@@ -40,6 +41,7 @@ const EmergencyModeToggle = ({ crew, onSetAction, _disabled }) => {
     if (!crewedShip) return 'ship is not crewed';
     if (crewedShip?._location.lotId || crewedShip?._location.spaceId) return 'must be in orbit';
     if (!ready) return 'ship is busy';
+    if (crewedShip?.Ship?.emergencyAt === 0 && hasOpenBuyOrders(crewedShip)) return 'Cancel open buy orders before entering emergency mode.';
     if (crew.Crew?.roster?.length < crewedShip.Station?.population) return 'must eject passenger crew';
     return getCrewDisabledReason({ crew });
   }, [_disabled, crewedShip, ready]);

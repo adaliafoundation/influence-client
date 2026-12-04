@@ -1,3 +1,6 @@
+jest.mock('~/components/WarningAlert', () => () => null, { virtual: true });
+jest.mock('~/hooks/useInventoryV2', () => () => false, { virtual: true });
+jest.mock('~/lib/inventoryLogistics', () => ({}), { virtual: true });
 const React = require('react');
 const { render } = require('@testing-library/react');
 

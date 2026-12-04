@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Inventory, Permission, Product } from '@influenceth/sdk';
+import { Entity, Inventory, Permission, Product } from '@influenceth/sdk';
 
 
 import { ForwardIcon, HeliocentricIcon, InventoryIcon, JettisonCargoIcon, LocationIcon, RouteIcon, WarningIcon } from '~/components/Icons';
@@ -20,6 +20,8 @@ import actionStage from '~/lib/actionStages';
 import formatters from '~/lib/formatters';
 
 import theme from '~/theme';
+import ConfirmationDialog from '~/components/ConfirmationDialog';
+import WarningAlert from '~/components/WarningAlert';
 
 import useJettisonCargoManager from '~/hooks/actionManagers/useJettisonCargoManager';
 
@@ -27,6 +29,7 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
   const { currentJettison, jettisonCargo } = actionManager;
   const { crew, crewCan } = useCrewContext();
 
+  const [confirmingJettison, setConfirmingJettison] = useState(false);
   const [tab, setTab] = useState(0);
   const [transferSelectorOpen, setTransferSelectorOpen] = useState();
   const [selectedItems, setSelectedItems] = useState(props.preselect?.selectedItems || {});
@@ -92,6 +95,7 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
   ]), [totalMass, totalVolume]);
 
   const onJettison = useCallback(() => {
+    setConfirmingJettison(false);
     return jettisonCargo(
       originInventory?.slot,
       selectedItems,
@@ -153,8 +157,8 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
             disabled
             imageProps={{ iconOverride: <HeliocentricIcon />, iconStyle: { color: theme.colors.error } }}
             stage={stage}
-            fallbackLabel="Adalia"
-            fallbackSublabel="Heliocentric Orbit"
+            fallbackLabel="Destroyed"
+            fallbackSublabel="Permanently removed"
             bodyStyle={{ background: `rgba(${theme.colors.errorRGB}, 0.15)` }}
           />
         </FlexSection>
@@ -168,14 +172,9 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
               onClick={stage === actionStage.NOT_STARTED ? (() => setTransferSelectorOpen(true)) : undefined}
               stage={stage} />
 
-            <FlexSection style={{ color: theme.colors.error, justifyContent: 'center', marginBottom: 15, marginTop: 0, width: '100%' }}>
-              <div style={{ alignItems: 'center', display: 'flex' }}>
-                <span style={{ fontSize: '24px', textAlign: 'center', width: 50 }}><WarningIcon /></span>
-                <span style={{ flex: '1 0 calc(100% - 50px)', fontSize: '90%' }}>
-                  WARNING: Jettisoned items are permanently deleted and cannot be recovered.
-                </span>
-              </div>
-            </FlexSection>
+            <WarningAlert role="alert"><div><WarningIcon /></div>
+              <div>Jettisoned items are permanently destroyed and cannot be recovered.</div>
+            </WarningAlert>
           </>
         )}
 
@@ -205,10 +204,13 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
       <ActionDialogFooter
         disabled={totalMass === 0 || !origin || !crewCan(Permission.IDS.REMOVE_PRODUCTS, origin)}
         goLabel="Delete"
-        onGo={onJettison}
+        onGo={() => setConfirmingJettison(true)}
         stage={stage}
         {...props} />
 
+      {confirmingJettison && <ConfirmationDialog title="Destroy selected cargo?"
+        body="These goods will be permanently destroyed. They cannot be recovered. Normal inventory handling applies."
+        confirmText="Destroy cargo" onConfirm={onJettison} onReject={() => setConfirmingJettison(false)} />}
       {stage === actionStage.NOT_STARTED && (
         <>
           <TransferSelectionDialog
@@ -237,11 +239,13 @@ const JettisonCargo = ({ asteroid, actionManager, origin: fixedOrigin, stage, ..
 
 const Wrapper = (props) => {
   const { origin } = props;
-  const { asteroid, isLoading } = useAsteroidAndLot(props);
 
   const jettisonManager = useJettisonCargoManager(origin);
 
   const { data: originEntity, isLoading: originLoading } = useEntity(jettisonManager.currentJettison?.vars?.origin || props.origin);
+  const asteroidId = (originEntity || origin)?.Location?.locations?.find(location => location.label === Entity.IDS.ASTEROID)?.id;
+  const { asteroid, isLoading } = useAsteroidAndLot({ ...props,
+    asteroidId: asteroidId || props.asteroidId, requireLot: false });
 
   useEffect(() => {
     if (!props.onClose) return;
@@ -257,9 +261,9 @@ const Wrapper = (props) => {
       <JettisonCargo
         actionManager={jettisonManager}
         asteroid={asteroid}
+        {...props}
         origin={originEntity}
-        stage={jettisonManager.actionStage}
-        {...props} />
+        stage={jettisonManager.actionStage} />
     </ActionDialogInner>
   )
 };

@@ -1,3 +1,4 @@
+import useSimulationEnabled from '~/hooks/useSimulationEnabled';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Address, Entity, Lot, Prospecting } from '@influenceth/sdk';
 import { useInfiniteQuery } from '@tanstack/react-query';
@@ -16,7 +17,8 @@ export default function useChainCampaign(recheck) {
   const { provider, accountAddress, chainId } = useSession(false);
   const { crew } = useCrewContext();
   const { execute, getStatus } = useContext(ChainTransactionContext);
-  const enabled = prospectingOnchain();
+  const training = useSimulationEnabled();
+  const enabled = prospectingOnchain() && !training;
   const [known, setKnown] = useState(null);
   const [state, setState] = useState({ campaign: null, occupying: null, error: '', loading: false });
   const running = useRef(false);

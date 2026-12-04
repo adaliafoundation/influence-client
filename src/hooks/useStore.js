@@ -114,6 +114,8 @@ const useStore = create(
   subscribeWithSelector(
     persist((set, get) => ({
         actionDialog: {},
+        openDialogCount: 0,
+        dispatchDialogMounted: (delta) => set(state => ({ openDialogCount: state.openDialogCount + delta })),
         lotCameraTransition: null,
         objectivePreferences: {},
         missionGuidance: null,

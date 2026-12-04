@@ -46,6 +46,10 @@ const WelcomeSimulation = () => {
   // watching for user action
   const history = useHistory();
   const actionDialog = useStore(s => s.actionDialog);
+  const openDialogCount = useStore(s => s.openDialogCount);
+  useEffect(() => {
+    if (openDialogCount > 0) setIsHidden(true);
+  }, [openDialogCount]);
   const cutscenePlaying = !!useStore(s => s.cutscene);
   const launcherPage = useStore(s => s.launcherPage);
   const openHudMenu = useStore(s => s.openHudMenu);
@@ -58,6 +62,7 @@ const WelcomeSimulation = () => {
   useEffect(() => {
     if (initialLoad.current) {
       initialLoad.current = false;
+      if (actionDialog?.type) setIsHidden(true);
     } else if (canAutohide) {
       setIsHidden(true);
     }
@@ -66,12 +71,12 @@ const WelcomeSimulation = () => {
   // we want to unhide the message on step change
   // then we want to hide it on first coachmark change for step (i.e. user has read and is now doing)
   useEffect(() => {
-    setIsHidden(false);
+    setIsHidden(!!useStore.getState().actionDialog?.type);
     setCanAutohide(false);
     setTimeout(() => {
       setCanAutohide(true);
     }, 1000);
-  }, [currentStepIndex]);
+  }, [currentStepIndex, currentStep?.id]);
 
   const handleSkip = useCallback(() => {
     fireTrackingEvent('simulation', { step: 'skip-to-login' });

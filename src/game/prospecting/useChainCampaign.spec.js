@@ -1,3 +1,4 @@
+jest.mock('~/hooks/useSimulationEnabled', () => () => false, { virtual: true });
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { Prospecting } from '@influenceth/sdk';

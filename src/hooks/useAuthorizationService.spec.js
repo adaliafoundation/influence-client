@@ -262,3 +262,18 @@ test('amount edits reuse contract policy responses; submission still checks the 
   view.rerender(<TimedHarness until={170} provider={provider} />);
   await screen.findByText('denied');
 });
+
+test('optional loading entities do not crash cache updates', async () => {
+  const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  function LoadingProjection() {
+    service = useAuthorizationService({ provider: null, accountAddress: '0x123', selectedCrewId: crew.id,
+      blockTime: 100, blockNumber: 1, queryClient: cache });
+    const building = { id: target.id, label: target.label };
+    const result = service.authorize('can', [crew, building, Permission.IDS.ADD_PRODUCTS], [crew, undefined, building]);
+    return <p>{result.status}</p>;
+  }
+  render(<LoadingProjection />);
+  await screen.findByText('allowed');
+  await act(async () => cache.setQueryData(['entity', target.label, target.id], { ...target, PublicPolicies: [] }));
+  await screen.findByText('denied');
+});

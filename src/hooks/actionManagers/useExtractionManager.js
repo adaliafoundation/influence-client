@@ -8,7 +8,6 @@ import useLot from '~/hooks/useLot';
 import useUnresolvedActivities from '~/hooks/useUnresolvedActivities';
 import actionStages from '~/lib/actionStages';
 
-// TODO: truly support multiple extractors
 const useExtractionManager = (lotId, slot = 1) => {
   const blockTime = useBlockTime();
   const { getPendingTx, getStatus, execute } = useContext(ChainTransactionContext);
@@ -95,7 +94,7 @@ const useExtractionManager = (lotId, slot = 1) => {
       status,
       stage
     ];
-  }, [actionItems, blockTime, crew?.id, crewCan, getPendingTx, getStatus, payload, slotExtractor?.status]);
+  }, [actionItems, blockTime, crew?.id, crewCan, getPendingTx, getStatus, payload, slotExtractor, slot]);
 
   const startExtraction = useCallback((amount, deposit, destination, destinationSlot, depositRecipient, lease) => {
     return execute(

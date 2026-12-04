@@ -378,6 +378,16 @@ const ActionButtonComponent = forwardRef(({
   return (
     <ActionButtonWrapper
       ref={ref}
+      role="button"
+      aria-label={label}
+      aria-disabled={!!safeFlags.disabled}
+      tabIndex={safeFlags.disabled ? -1 : 0}
+      onKeyDown={event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          _onClick();
+        }
+      }}
       data-arrow-color="transparent"
       data-tooltip-id="globalTooltip"
       data-tooltip-place="top"

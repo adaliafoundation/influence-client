@@ -218,7 +218,7 @@ export const useProspecting = create((set, get) => ({
     try {
       const record = Prospecting.finalizeRecord(campaignRecord(s), s.cells.indexOf(cell));
       const { finalized } = Prospecting.replayCampaign(record);
-      const changes = { finalized, message: 'Local claim saved. Generate its proof when ready.' };
+      const changes = { finalized, message: 'Claim selected. Prepare it when ready.' };
       storage.revision = await storage.repository.save(campaignRecord({ ...s, ...changes }), storage.revision);
       if (get().storage === storage) set(refreshReach(s, { ...changes, busy: false }));
     } catch (error) {

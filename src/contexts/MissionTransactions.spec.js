@@ -1,3 +1,5 @@
+jest.mock('~/components/LogisticsPrompt', () => jest.fn(() => null), { virtual: true });
+jest.mock('~/lib/transactionLogistics', () => ({ quoteTransactionLogistics: jest.fn().mockResolvedValue(null) }), { virtual: true });
 const { TextEncoder, TextDecoder } = require('util');
 global.TextEncoder = TextEncoder;
 global.TextDecoder = TextDecoder;

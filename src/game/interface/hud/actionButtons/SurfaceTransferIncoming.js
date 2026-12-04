@@ -1,3 +1,5 @@
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getStorageConfig } from '~/lib/inventoryLogistics';
 import useCrewContext from '~/hooks/useCrewContext';
 import { useCallback, useMemo } from 'react';
 import { Inventory, Order, Permission, Process } from '@influenceth/sdk';
@@ -15,8 +17,9 @@ const isVisible = ({ crew, lot, ship }) => {
   return crew && ((entity?.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE));
 };
 
-const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAction, dialogProps = {}, _disabled, _disabledReason }) => {
+const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAction, simulationActions = [], dialogProps = {}, _disabled, _disabledReason }) => {
   const { crewAuthorization } = useCrewContext();
+  const inventoryV2 = useInventoryV2();
   const destination = useMemo(() => ship || lot?.surfaceShip || lot?.building, [ship, lot]);
   const { data: inventoryOrders } = useOrdersByInventory(destination);
   const { currentDeliveryActions: destDeliveryActions, isLoading } = useDeliveryManager({ destination });
@@ -32,7 +35,7 @@ const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAc
       (destDeliveryActions || []).forEach((delivery) => {
         if (['PACKAGED','IN_TRANSIT','READY_TO_FINISH'].includes(delivery.status)) {
           actionStack.push({
-            label: `Incoming Delivery${delivery.status === 'PACKAGED' ? ' Proposal' : ''}`,
+            label: delivery.action?.isReturning ? 'Returning Cargo' : `Incoming Delivery${delivery.status === 'PACKAGED' ? ' Proposal' : ''}`,
             finishTime: delivery.status === 'PACKAGED' ? undefined : delivery.action?.finishTime,
             onClick: () => onSetAction('SURFACE_TRANSFER', { deliveryId: delivery.action?.deliveryId })
           });
@@ -89,7 +92,7 @@ const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAc
             preloadEntity: a.event?.returnValues?.extractor,
             onClick: (entity) => {
               const lotId = locationsArrToObj(entity?.Location?.locations || [])?.lotId;
-              onSetAction('EXTRACT_RESOURCE', { lotId });
+              onSetAction('EXTRACT_RESOURCE', { lotId, extractorSlot: a.event?.returnValues?.extractorSlot });
             }
           });
         }
@@ -118,7 +121,7 @@ const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAc
 
     const hasCapacity = !!(destination?.Inventories || []).find((i) => {
       if (i.status === Inventory.STATUSES.AVAILABLE) {
-        const invConfig = Inventory.getType(i?.inventoryType, crew?._inventoryBonuses) || {};
+        const invConfig = getStorageConfig(i?.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
         const hasMassCapacity = invConfig.massConstraint > ((i.mass || 0) + (i.reservedMass || 0));
         const hasVolumeCapacity = invConfig.volumeConstraint > ((i.volume || 0) + (i.reservedVolume || 0));
         return (hasMassCapacity && hasVolumeCapacity);
@@ -126,8 +129,8 @@ const SurfaceTransferIncoming = ({ asteroid, blockTime, crew, lot, ship, onSetAc
     });
     if (!hasCapacity) return 'over capacity';
 
-    return getCrewDisabledReason({ asteroid, crew, requireReady: false });
-  }, [crewAuthorization, destination, crew]);
+    return getCrewDisabledReason({ isAllowedInSimulation: simulationActions.includes('SurfaceTransferIncoming'), asteroid, crew, requireReady: false });
+  }, [crewAuthorization, destination, crew, inventoryV2, simulationActions]);
   
   const isP2P = useMemo(
     () => crew && destination && !(crewAuthorization(Permission.IDS.ADD_PRODUCTS, destination).status === 'allowed'),

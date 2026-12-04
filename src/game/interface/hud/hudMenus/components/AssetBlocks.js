@@ -1,3 +1,6 @@
+import { getDockCapacity, getStationCapacity } from '~/lib/buildingCapabilities';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getCommittedCapacity } from '~/lib/inventoryLogistics';
 import { useCallback, useMemo } from 'react';
 import styled from 'styled-components';
 import { Asteroid, Building, Dock, Entity, Inventory, Permission, Station } from '@influenceth/sdk';
@@ -331,6 +334,7 @@ export const AsteroidBlock = ({ asteroid, onClick, onRenderReady, selectedCrew, 
 };
 
 export const BuildingBlock = ({ building, onSelectCrew, selectedCrew, setRef }) => {
+  const inventoryV2 = useInventoryV2();
   const syncedTime = useSyncedTime();
   const buildingLoc = locationsArrToObj(building?.Location?.locations);
   const onClickBuilding = useLotLink(buildingLoc);
@@ -346,8 +350,8 @@ export const BuildingBlock = ({ building, onSelectCrew, selectedCrew, setRef }) 
         const usage = inventory
           ? Math.min(1,
             Math.max(
-              ((inventory.mass || 0) + (inventory.reservedMass || 0)) / filledCapacity.filledMass,
-              ((inventory.volume || 0) + (inventory.reservedVolume || 0)) / filledCapacity.filledVolume,
+              ((inventory.mass || 0) + getCommittedCapacity(inventory, inventoryV2).mass) / filledCapacity.filledMass,
+              ((inventory.volume || 0) + getCommittedCapacity(inventory, inventoryV2).volume) / filledCapacity.filledVolume,
             )
           )
           : 0;
@@ -360,11 +364,11 @@ export const BuildingBlock = ({ building, onSelectCrew, selectedCrew, setRef }) 
       // TODO: how do drydocks work at shipyard?
 
       if (building?.Building?.buildingType === Building.IDS.SPACEPORT) {
-        const usage = Math.min(1, building.Dock.dockedShips / Dock.TYPES[building.Dock.dockType].cap);
+        const usage = Math.min(1, building.Dock.dockedShips / getDockCapacity(building));
         return [usage, usage < 0.75 ? 'main' : (usage < 0.9 ? 'warning' : 'error')];
       }
       else if (building?.Building?.buildingType === Building.IDS.HABITAT) {
-        const usage = Math.min(1, building.Station.population / Station.TYPES[building.Station.stationType].cap);
+        const usage = Math.min(1, building.Station.population / getStationCapacity(building));
         return [usage, usage < 0.75 ? 'main' : (usage < 0.9 ? 'warning' : 'error')];
       }
 
@@ -396,7 +400,7 @@ export const BuildingBlock = ({ building, onSelectCrew, selectedCrew, setRef }) 
       ];
     }
     return [0];
-  }, [building, selectedCrew?._inventoryBonuses, syncedTime]);
+  }, [building, selectedCrew?._inventoryBonuses, syncedTime, inventoryV2]);
 
   const status = useMemo(() => {
     if (building?.Building?.status === Building.CONSTRUCTION_STATUSES.OPERATIONAL) {

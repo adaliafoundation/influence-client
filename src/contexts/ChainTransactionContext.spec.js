@@ -9,12 +9,15 @@ import useWalletCrews from '~/hooks/useWalletCrews';
 import useWalletPurchasableBalances from '~/hooks/useWalletPurchasableBalances';
 import api from '~/lib/api';
 import TransactionFeePrompt from '~/components/TransactionFeePrompt';
+import LogisticsPrompt from '~/components/LogisticsPrompt';
+import { quoteTransactionLogistics } from '~/lib/transactionLogistics';
 import { executePaidTransaction, preparePaidTransactionFee, executeReviewedTransaction } from '~/lib/transactionFees';
 import { createUserPaidAccount } from '~/lib/paymaster';
 import { isWalletAccountLocked } from '~/lib/walletLock';
 
 jest.mock('@influenceth/sdk', () => ({
   Address: { areEqual: (a, b) => a === b, toStandard: value => value }, Entity: { IDS: {} },
+  Logistics: { requiresConfirmation: delay => delay >= 3600n },
   System: { getFormattedCall: jest.fn(), Systems: { ChangeName: {}, PurchaseAdalian: {} }, getApproveErc20Call: (amount, token, spender) => ({ contractAddress: token, entrypoint: 'approve', calldata: [spender, String(amount), '0'] }), getRunSystemCall: () => ({ contractAddress: '0x1', entrypoint: 'run_system', calldata: [] }) }
 }));
 jest.mock('starknet', () => ({ stark: { resourceBoundsToEstimateFeeResponse: () => ({ overall_fee: 24n }) }, num: { toHex: value => value }, uint256: { uint256ToBN: ({ low }) => BigInt(low) } }));
@@ -24,6 +27,8 @@ jest.mock('@tanstack/react-query', () => {
   return { useQueryClient: () => client };
 });
 jest.mock('~/appConfig', () => ({ appConfig: { get: jest.fn() } }), { virtual: true });
+jest.mock('~/components/LogisticsPrompt', () => jest.fn(() => null), { virtual: true });
+jest.mock('~/lib/transactionLogistics', () => ({ quoteTransactionLogistics: jest.fn().mockResolvedValue(null) }), { virtual: true });
 jest.mock('~/components/TransactionFeePrompt', () => jest.fn(() => null), { virtual: true });
 jest.mock('~/hooks/useSession', () => jest.fn(), { virtual: true });
 jest.mock('~/hooks/useStore', () => jest.fn(), { virtual: true });
@@ -60,6 +65,7 @@ const tree = () => <ChainTransactionProvider><Probe /></ChainTransactionProvider
 const account = { address: '0x123' };
 beforeEach(() => {
   jest.clearAllMocks();
+  quoteTransactionLogistics.mockResolvedValue(null);
   useWalletPurchasableBalances.mockReturnValue({ data: {} });
   useWalletCrews.mockReturnValue({ data: [] });
   appConfig.get.mockReset();
@@ -617,4 +623,41 @@ describe('user-paid Privy actions', () => {
     expect(executePaidTransaction).toHaveBeenCalledWith(expect.objectContaining({ account: paidAccount, usePaymaster: false }));
     expect(session.walletAccount.executePaymasterTransaction).not.toHaveBeenCalled();
   });
+});
+
+
+test('waits for handling approval and submits the quoted batch including its signed bound', async () => {
+  session.walletAccount = account;
+  session.isDeployed = true;
+  session.provider = { getNonceForAddress: jest.fn().mockResolvedValue(1) };
+  const calls = [{ contractAddress: '0x1', entrypoint: 'run_system', calldata: [] }];
+  const wrapped = [{ contractAddress: '0x1', entrypoint: 'run_system', calldata: ['7200'] }, ...calls];
+  quoteTransactionLogistics.mockResolvedValue({ delay: 7200n, calls: wrapped });
+  render(tree());
+  let pending;
+  await act(async () => { pending = chain.executeCalls(calls); });
+  expect(executePaidTransaction).not.toHaveBeenCalled();
+  const prompt = LogisticsPrompt.mock.calls.at(-1)[0];
+  expect(prompt.delay).toBe(7200n);
+  await act(async () => { prompt.onConfirm(); await pending; });
+  expect(session.getTransactionAccount).toHaveBeenCalledWith(account, wrapped, expect.anything());
+  expect(executePaidTransaction).toHaveBeenCalledWith(expect.objectContaining({ calls: wrapped }));
+});
+
+test('rejecting the handling prompt sends no transaction and no failure notification', async () => {
+  session.walletAccount = account;
+  session.isDeployed = true;
+  session.provider = { getNonceForAddress: jest.fn().mockResolvedValue(1) };
+  quoteTransactionLogistics.mockResolvedValue({ delay: 7200n, calls: [] });
+  render(tree());
+  let pending;
+  await act(async () => {
+    pending = chain.executeCalls([{ contractAddress: '0x1', entrypoint: 'run_system', calldata: [] }])
+      .catch(error => error);
+  });
+  await act(async () => { LogisticsPrompt.mock.calls.at(-1)[0].onReject(); });
+  const error = await pending;
+  expect(error.suppressTransactionFailure).toBe(true);
+  expect(executePaidTransaction).not.toHaveBeenCalled();
+  expect(state.dispatchAlertLogged).not.toHaveBeenCalled();
 });

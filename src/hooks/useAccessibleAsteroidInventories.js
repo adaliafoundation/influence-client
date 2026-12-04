@@ -5,15 +5,17 @@ import { Entity, Permission, Ship } from '@influenceth/sdk';
 import useCrewContext from '~/hooks/useCrewContext';
 import api from '~/lib/api';
 import useStore from './useStore';
+import useSimulationEnabled from './useSimulationEnabled';
 import { reportFailure } from '../lib/errorReporting';
 import { entitiesCacheKey } from '~/lib/cacheKey';
 import { inventoryCandidateAffected, inventoryTypesForSelection, selectInventoryCandidates } from '../lib/inventoryCandidates';
 
 const useAccessibleAsteroidInventories = (asteroidId, options) => {
+  const simulationEnabled = useSimulationEnabled();
   const { crew, authorize } = useCrewContext();
   const queryClient = useQueryClient();
   const notify = useStore(state => state.dispatchAlertLogged);
-  const { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds: requestedProductIds, excludeSites, itemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot } = options;
+  const { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds: requestedProductIds, excludeSites, itemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot, allowOtherEntity } = options;
   const productIds = useMemo(() => [...new Set((requestedProductIds || []).map(Number))].sort((a, b) => a - b), [requestedProductIds]);
   const inventoryTypes = useMemo(() => inventoryTypesForSelection({ excludeSites, itemIds, itemIdsRequireAllAllowed }),
     [excludeSites, itemIds, itemIdsRequireAllAllowed]);
@@ -22,15 +24,15 @@ const useAccessibleAsteroidInventories = (asteroidId, options) => {
   const meta = label => ({ affectsEntity: change => inventoryCandidateAffected(change, label, asteroidId,
     queryClient.getQueryData(['entity', change.label, Number(change.id)])) });
   const buildingsQuery = useQuery({
-    queryKey: [...entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: Number(asteroidId), hasComponent: 'Inventories' }), search],
+    queryKey: [...entitiesCacheKey(Entity.IDS.BUILDING, { asteroidId: Number(asteroidId), hasComponent: 'Inventories' }), simulationEnabled ? 'simulation' : search],
     queryFn: () => api.getAsteroidBuildingInventoryCandidates(asteroidId, search),
-    enabled,
+    enabled: enabled && !simulationEnabled,
     meta: meta(Entity.IDS.BUILDING)
   });
   const shipsQuery = useQuery({
-    queryKey: [...entitiesCacheKey(Entity.IDS.SHIP, { asteroidId: Number(asteroidId), hasComponent: 'Inventories', isOnSurface: true, status: Ship.STATUSES.AVAILABLE }), search],
+    queryKey: [...entitiesCacheKey(Entity.IDS.SHIP, { asteroidId: Number(asteroidId), hasComponent: 'Inventories', isOnSurface: true, status: Ship.STATUSES.AVAILABLE }), simulationEnabled ? 'simulation' : search],
     queryFn: () => api.getAsteroidShipInventoryCandidates(asteroidId, search),
-    enabled,
+    enabled: enabled && !simulationEnabled,
     meta: meta(Entity.IDS.SHIP)
   });
   const error = enabled && (buildingsQuery.error || shipsQuery.error);
@@ -39,8 +41,8 @@ const useAccessibleAsteroidInventories = (asteroidId, options) => {
   }, [error, notify]);
   const candidates = useMemo(() => selectInventoryCandidates(
     limitToPrimary ? [limitToPrimary] : [...(enabled ? buildingsQuery.data || [] : []), ...(enabled ? shipsQuery.data || [] : []), ...(crewedShip ? [crewedShip] : [])],
-    { inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot }
-  ), [limitToPrimary, enabled, buildingsQuery.data, shipsQuery.data, crewedShip, inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot]);
+    { inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot, allowOtherEntity }
+  ), [limitToPrimary, enabled, buildingsQuery.data, shipsQuery.data, crewedShip, inventoryTypes, productIds, isSourcing, otherEntity, otherInvSlot, allowOtherEntity]);
   const permission = isSourcing ? Permission.IDS.REMOVE_PRODUCTS : Permission.IDS.ADD_PRODUCTS;
   return useMemo(() => {
     let checking = false;

@@ -1,10 +1,16 @@
+import useSourceArrivals from '~/hooks/useSourceArrivals';
+import useSimulationEnabled from '~/hooks/useSimulationEnabled';
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getModuleEffectiveBonus, getModuleStartRestriction } from '~/lib/moduleProduction';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getStorageConfig } from '~/lib/inventoryLogistics';
 import { getExtractionDuration } from '../../../prospecting/mining';
 import MiningPreview from '../../../prospecting/MiningPreview';
 import { prospectingEnabled, prospectingOnchain } from '../../../prospecting/store';
 import useProductionAuthorization from '~/hooks/useProductionAuthorization';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
-import { Asteroid, Claim, Crewmate, Deposit, Extractor, Inventory, Lot, Mining, Permission, Product, Time } from '@influenceth/sdk';
+import { Asteroid, Claim, Crewmate, Deposit, Extractor, Lot, Mining, Permission, Product, Time } from '@influenceth/sdk';
 import Dropdown from '~/components/Dropdown';
 import cloneDeep from 'lodash/cloneDeep';
 
@@ -49,16 +55,20 @@ const Warning = styled.div`
 `;
 
 const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
+  const inventoryV2 = useInventoryV2();
   const createAlert = useStore(s => s.dispatchAlertLogged);
   const { currentExtraction, startExtraction, startBaselineExtraction, finishExtraction } = extractionManager;
   const crew = useActionCrew(currentExtraction);
   const blockTime = useBlockTime();
+  const modules = useBuildingModules(lot?.building);
+  const moduleRestriction = getModuleStartRestriction(modules);
   const { accountCrewIds, crewCan, crewAuthorization } = useCrewContext();
 
   const [amount, setAmount] = useState(0);
   const [selectedCoreSample, setSelectedCoreSample] = useState();
   const [baselineResource, setBaselineResource] = useState(null);
-  const onchain = prospectingOnchain();
+  const training = useSimulationEnabled();
+  const onchain = prospectingOnchain() || training;
   const baseline = onchain && !!(baselineResource || currentExtraction?.isBaseline);
   const resourceId = currentExtraction?.resourceId || (baseline ? baselineResource : selectedCoreSample?.Deposit?.resource);
   const baselineOptions = useMemo(() => [{ label: 'Use a claim', value: 'claim' }, ...Object.values(Product.TYPES)
@@ -181,17 +191,17 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
       return Mining.quote({ mode: baseline ? 'baseline' : 'claim', resource: resourceId, lotId: lot.id, quantity: amount,
         ...(baseline ? { globalAbundancePpm: Mining.getGlobalAbundancePpm(asteroid.Celestial.abundances, resourceId), localAbundancePpm: ppm }
           : { claim: Claim.fromEntity(selectedCoreSample, { localAbundancePpm: ppm }) }),
-        bonusBps: Math.round((extractionBonus.totalBonus || 1) * 10000), timeAcceleration: crew?._timeAcceleration || 24 }).realSeconds;
+        bonusFixed64: getModuleEffectiveBonus(extractionBonus.totalBonus || 1, modules.data), timeAcceleration: crew?._timeAcceleration || 24 }).realSeconds;
     }
     if (!selectedCoreSample) return 0;
     return Extractor.getExtractionTimeReal(
       amount * (resource?.massPerUnit || 0),
       // TODO: remainingYield before started!
       selectedCoreSample.Deposit.remainingYield * (resource?.massPerUnit || 0),
-      extractionBonus.totalBonus || 1,
+      Number(getModuleEffectiveBonus(extractionBonus.totalBonus || 1, modules.data)) / 2 ** 32,
       crew?._timeAcceleration
     );
-  }), [amount, crew?._timeAcceleration, extractionBonus, resource, selectedCoreSample, onchain, baseline, resourceId, asteroid, lot.id, currentExtraction]);
+  }), [amount, crew?._timeAcceleration, extractionBonus, resource, selectedCoreSample, onchain, baseline, resourceId, asteroid, lot.id, currentExtraction, modules.data]);
 
   const { totalTime: crewTravelTime, tripDetails } = useMemo(() => {
     if (!asteroid?.id || !crew?._location?.lotId || !lot?.id) return {};
@@ -217,7 +227,11 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
     ];
   }, [asteroid?.id, lot?.id, crew?._timeAcceleration, destinationLot?.id, crewDistBonus, crewTravelBonus]);
 
-  const [crewTimeRequirement, taskTimeRequirement] = useMemo(() => {
+  const outputArrival = useSourceArrivals({ supplies: { sources: [], entities: [] }, now: blockTime, crew,
+    destination: currentExtraction ? undefined : destination, destinationSlot: destinationSelection?.slot,
+    outputs: resourceId && amount > 0 ? [{ product: resourceId, amount }] : [] });
+
+  const [estimatedCrewTimeRequirement, estimatedTaskTimeRequirement] = useMemo(() => {
     const oneWayCrewTravelTime = crewTravelTime / 2;
     return [
       [
@@ -229,9 +243,15 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
         [oneWayCrewTravelTime, 'Await Crew Arrival'],
         [extractionTime, 'Resource Extraction'],
         [transportTime, 'Transport Output to Destination'],
+        outputArrival.outputHandling > 0 ? [outputArrival.outputHandling, 'Handle Output Materials'] : null,
       ]
     ].map(formatTimeRequirements);
-  }, [crew?._timeAcceleration, extractionTime, crewTravelTime, transportTime]);
+  }, [crew?._timeAcceleration, extractionTime, crewTravelTime, transportTime, outputArrival.outputHandling]);
+
+  const crewTimeRequirement = currentExtraction ? undefined : estimatedCrewTimeRequirement;
+  const taskTimeRequirement = currentExtraction?.finishTime && currentExtraction?.startTime
+    ? formatTimeRequirements(currentExtraction.finishTime - currentExtraction.startTime)
+    : estimatedTaskTimeRequirement;
 
   const stats = useMemo(() => ([
     {
@@ -263,11 +283,11 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
       )
     },
     {
-      label: currentExtraction ? 'Committed Job Duration' : 'Extraction Time',
+      label: currentExtraction ? 'Total Job Time' : 'Extraction Time',
       value: formatTimer(extractionTime),
       direction: getBonusDirection(extractionBonus),
       isTimeStat: true,
-      tooltip: extractionBonus.totalBonus !== 1 && extractionTime > 0 && (
+      tooltip: !currentExtraction && extractionBonus.totalBonus !== 1 && extractionTime > 0 && (
         <TimeBonusTooltip
           bonus={extractionBonus}
           title="Extraction Time"
@@ -309,12 +329,13 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
   });
 
   const onStartExtraction = useCallback(async () => {
+    if (moduleRestriction) return;
     if ((await productionAuthorization.recheck()).status !== 'allowed') return;
     if (!(amount && (selectedCoreSample || baseline) && destination && destinationInventory)) return;
     if (isPurchase && !depositOwner) return;
     if (leasePayment && !buildingOwner?.Crew?.delegatedTo) return;
 
-    const inventoryConfig = Inventory.getType(destinationInventory.inventoryType, crew?._inventoryBonuses) || {};
+    const inventoryConfig = getStorageConfig(destinationInventory.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
     if (destinationInventory) {
       inventoryConfig.massConstraint -= ((destinationInventory.mass || 0) + (destinationInventory.reservedMass || 0));
       inventoryConfig.volumeConstraint -= ((destinationInventory.volume || 0) + (destinationInventory.reservedVolume || 0));
@@ -349,7 +370,7 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
         termPrice: leasePayment,
       }
     );
-  }, [productionAuthorization,
+  }, [moduleRestriction, productionAuthorization, inventoryV2,
     baseline, resourceId, startBaselineExtraction,
     actualLeaseTerm,
     amount,
@@ -564,12 +585,15 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
       </ActionDialogBody>
 
       {stage === actionStage.NOT_STARTED && productionAuthorization.message && <p role="status">{productionAuthorization.message}</p>}
+      {stage === actionStage.NOT_STARTED && outputArrival.error && <p role="status">{outputArrival.error}</p>}
+      {stage === actionStage.NOT_STARTED && moduleRestriction && <p role="status">{moduleRestriction}</p>}
       <ActionDialogFooter
         crewAvailableTime={crewTimeRequirement}
         taskCompleteTime={taskTimeRequirement}
         disabled={
           stage !== actionStage.READY_TO_COMPLETE &&
           (
+            !!moduleRestriction || !!outputArrival.error ||
             !destinationLot ||
             (!selectedCoreSample && !baseline) ||
             amount === 0 ||
@@ -616,10 +640,11 @@ const Extract = ({ asteroid, lot, extractionManager, stage, ...props }) => {
 
 const Wrapper = (props) => {
   const { asteroid, lot, isLoading } = useAsteroidAndLot(props);
-  const extractionManager = useExtractionManager(lot?.id);
+  const extractionManager = useExtractionManager(lot?.id, props.extractorSlot || 1);
   const { actionStage } = extractionManager;
   const [miningTab, setMiningTab] = useState(prospectingEnabled() ? 1 : 0);
-  const canPreview = prospectingEnabled() && !prospectingOnchain() && extractionManager.extractionStatus === 'READY';
+  const training = useSimulationEnabled();
+  const canPreview = !training && prospectingEnabled() && !prospectingOnchain() && extractionManager.extractionStatus === 'READY';
 
   useEffect(() => {
     if (!asteroid || !lot) {

@@ -1,3 +1,6 @@
+jest.mock('~/hooks/useInventoryV2', () => () => false, { virtual: true });
+jest.mock('~/lib/inventoryLogistics', () => jest.requireActual('../../../../lib/inventoryLogistics'), { virtual: true });
+jest.mock('~/components/WarningAlert', () => () => null, { virtual: true });
 const { TextEncoder, TextDecoder } = require('util');
 global.TextEncoder = TextEncoder;
 global.TextDecoder = TextDecoder;

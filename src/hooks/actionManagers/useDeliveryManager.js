@@ -1,6 +1,7 @@
 import useFailureReporter from '../useFailureReporter';
 import { reportFailure } from '../../lib/errorReporting';
 import api from '~/lib/api';
+import { getDeliveryEndpoints } from '~/lib/inventoryLogistics';
 import { refreshDeliveryAcceptance } from '~/lib/deliveryAuthorization';
 import useStore from '~/hooks/useStore';
 import { useCallback, useContext, useMemo } from 'react';
@@ -25,7 +26,7 @@ import useEntity from '../useEntity';
 // { destination, destinationSlot, origin, originSlot, deliveryId }
 // must include destination OR origin OR deliveryId
 // if more input is included, will filter to those results
-const managedStatuses = [Delivery.STATUSES.ON_HOLD, Delivery.STATUSES.PACKAGED, Delivery.STATUSES.SENT];
+const managedStatuses = [Delivery.STATUSES.ON_HOLD, Delivery.STATUSES.PACKAGED, Delivery.STATUSES.SENT, Delivery.STATUSES.RETURNING];
 
 const useDeliveryManager = ({ destination, destinationSlot, origin, originSlot, deliveryId, txHash }) => {
   const reportBlocked = useFailureReporter();
@@ -121,10 +122,10 @@ const useDeliveryManager = ({ destination, destinationSlot, origin, originSlot, 
 
       // if deliveryId, treat lot as destination and assume in progress or done
       if (delivery.id > 0) {
-        let actionItem = (actionItems || []).find((item) => item.event.name === 'DeliverySent' && item.event.returnValues.delivery.id === delivery.id);
+        let actionItem = (actionItems || []).find((item) => item.event.name === (delivery.Delivery.status === Delivery.STATUSES.RETURNING ? 'DeliveryReturnStarted' : 'DeliverySent') && item.event.returnValues.delivery.id === delivery.id);
         if (actionItem) {
           current._cachedData = actionItem.data;
-          current._originLot = actionItem.data.origin?.Location.locations.find((l) => l.label === Entity.IDS.LOT);
+          current._originLot = actionItem.data.origin?.Location?.locations?.find((l) => l.label === Entity.IDS.LOT);
           current.caller = actionItem.event.returnValues.caller;
           current.callerCrew = actionItem.event.returnValues.callerCrew;
           current.isSent = true;
@@ -149,11 +150,14 @@ const useDeliveryManager = ({ destination, destinationSlot, origin, originSlot, 
             );
           }
         }
+        current.isReturning = delivery.Delivery.status === Delivery.STATUSES.RETURNING;
+        current.isSent = [Delivery.STATUSES.SENT, Delivery.STATUSES.RETURNING].includes(delivery.Delivery.status);
+        const endpoints = getDeliveryEndpoints(delivery.Delivery);
         current.deliveryId = delivery.id;
-        current.dest = delivery.Delivery.dest;
-        current.destSlot = delivery.Delivery.destSlot;
-        current.origin = delivery.Delivery.origin;
-        current.originSlot = delivery.Delivery.originSlot;
+        current.dest = endpoints.dest;
+        current.destSlot = endpoints.destSlot;
+        current.origin = endpoints.origin;
+        current.originSlot = endpoints.originSlot;
         current.contents = delivery.Delivery.contents;
         current.price = delivery.PrivateSale?.amount;
         current.isProposal = delivery.PrivateSale && !current.isSent;

@@ -1,3 +1,8 @@
+import useSourceArrivals from '~/hooks/useSourceArrivals';
+import useBuildingModules from '~/hooks/useBuildingModules';
+import { getProcessTimes, getModuleStartRestriction } from '~/lib/moduleProduction';
+import MaterialSources, { useMaterialSources } from '~/components/MaterialSources';
+import { recipeInputs } from '~/lib/processSources';
 import useProductionAuthorization from '~/hooks/useProductionAuthorization';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Building, Crewmate, Lot, Permission, Process, Processor, Product, Time } from '@influenceth/sdk';
@@ -39,16 +44,21 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
   );
   const crew = useActionCrew(currentProcess);
   const blockTime = useBlockTime();
+  const modules = useBuildingModules(lot?.building);
+  const moduleRestriction = getModuleStartRestriction(modules);
   const { crewAuthorization } = useCrewContext();
 
   const { data: buildingOwner } = useCrew(lot?.building?.Control?.controller?.id);
 
-  const [selectedOrigin, setSelectedOrigin] = useState(currentProcess ? { ...currentProcess?.origin, slot: currentProcess?.originSlot } : undefined);
+  const [selectedOrigins, setSelectedOrigins] = useState(() => currentProcess?.sources?.map(source => ({ ...source.inventory, slot: source.slot }))
+    || (currentProcess?.origin ? [{ ...currentProcess.origin, slot: currentProcess.originSlot }] : []));
+  const selectedOrigin = selectedOrigins[0];
+  const setSelectedOrigin = selection => setSelectedOrigins(selection ? [selection] : []);
   const { data: origin } = useEntity(selectedOrigin);
   const originLotId = useMemo(() => origin && locationsArrToObj(origin?.Location?.locations || []).lotId, [origin]);
   const originLotIndex = useMemo(() => Lot.toIndex(originLotId), [originLotId]);
   const { data: originLot } = useLot(originLotId);
-  const originInventory = useMemo(() => (origin?.Inventories || []).find((i) => i.slot === selectedOrigin?.slot), [origin, selectedOrigin?.slot]);
+
 
   const [selectedDestination, setSelectedDestination] = useState(currentProcess ? { ...currentProcess?.destination, slot: currentProcess?.destinationSlot } : undefined);
   const { data: destination } = useEntity(selectedDestination);
@@ -65,6 +75,17 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
   const [primaryOutput, setPrimaryOutput] = useState(currentProcess?.primaryOutputId);
 
   const process = Process.TYPES[processId];
+  const requirements = process && amount > 0 ? recipeInputs(process.inputs, amount) : [];
+  const supplies = useMaterialSources(requirements, selectedOrigins);
+  const suppliedContents = new Map();
+  supplies.entities.forEach((entity, index) => {
+    entity?.Inventories?.find(inventory => inventory.slot === selectedOrigins[index].slot)?.contents?.forEach(item => {
+      suppliedContents.set(item.product, (suppliedContents.get(item.product) || 0) + item.amount);
+    });
+  });
+  const originInventory = selectedOrigins.length ? { slot: selectedOrigin.slot,
+    contents: [...suppliedContents].map(([product, amount]) => ({ product, amount })) } : null;
+
 
   const { recipeStepSize } = useMemo(() => {
     if (process) {
@@ -78,7 +99,8 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
 
   useEffect(() => {
     if (currentProcess && !selectedOrigin) {
-      setSelectedOrigin({ ...currentProcess?.origin, slot: currentProcess?.originSlot })
+      setSelectedOrigins(currentProcess.sources?.map(source => ({ ...source.inventory, slot: source.slot }))
+        || [{ ...currentProcess.origin, slot: currentProcess.originSlot }])
     }
   }, [currentProcess]);
 
@@ -89,7 +111,7 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
     if (process && originInventory) {
       Object.entries(process.inputs).forEach(([i, amount]) => {
         const matching = originInventory.contents.find((c) => Number(c.product) === Number(i));
-        if (matching) maxPossible = Math.min(maxPossible, matching.amount / amount);
+        maxPossible = Math.min(maxPossible, (matching?.amount || 0) / amount);
       });
     }
 
@@ -101,9 +123,8 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
     // For actions that are already in progress etc., just trust the recipeTally for amount.
     // The maxAmount (which depends on *current* origin inventory stock) is not relevant in that case.
     if (stage !== actionStages.NOT_STARTED) return;
-    if (amount > maxAmount) setAmount(maxAmount);
     if (amount < recipeStepSize) setAmount(recipeStepSize);
-  }, [recipeStepSize, maxAmount, stage]);
+  }, [recipeStepSize, stage]);
 
   useEffect(() => {
     if (!process) return;
@@ -128,11 +149,10 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
 
   const [setupTime, processingTime] = useMemo(() => {
     if (!process) return [0, 0];
-    return [
-      Process.getSetupTimeReal(processId, processingTimeBonus.totalBonus, crew?._timeAcceleration),
-      Process.getProcessingTimeReal(processId, amount, processingTimeBonus.totalBonus, crew?._timeAcceleration),
-    ];
-  }, [amount, crew?._timeAcceleration, process, processingTimeBonus]);
+    const times = getProcessTimes({ processId, amount, bonus: processingTimeBonus.totalBonus,
+      timeAcceleration: crew?._timeAcceleration, modules: modules.data });
+    return [times.setup, times.processing];
+  }, [amount, crew?._timeAcceleration, process, processingTimeBonus, modules.data]);
 
   const { totalTime: crewTravelTime, tripDetails } = useMemo(() => {
     if (!asteroid?.id || !crew?._location?.lotId || !lot?.id) return {};
@@ -143,20 +163,11 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
     ], crew?._timeAcceleration);
   }, [asteroid?.id, lot?.id, crew?._location?.lotId, crew?._timeAcceleration, crewTravelBonus, crewDistBonus]);
 
-  const [inputTransportDistance, inputTransportTime] = useMemo(() => {
-    if (!originLot?.id) return [];
-    return [
-      Asteroid.getLotDistance(asteroid?.id, Lot.toIndex(originLot?.id), Lot.toIndex(lot?.id)) || 0,
-      Asteroid.getLotTravelTimeReal(
-        asteroid?.id,
-        Lot.toIndex(originLot?.id),
-        Lot.toIndex(lot?.id),
-        crewTravelBonus.totalBonus,
-        crewDistBonus.totalBonus,
-        crew?._timeAcceleration
-      )
-    ];
-  }, [asteroid?.id, lot?.id, crew?._timeAcceleration, originLot?.id, crewDistBonus, crewTravelBonus]);
+  const sourceArrivals = useSourceArrivals({ supplies, asteroidId: asteroid?.id, lotId: lot?.id, crew,
+    now: blockTime, destination: currentProcess ? undefined : destination, destinationSlot: selectedDestination?.slot,
+    outputs: process && amount > 0 ? Process.getOutputs(processId, amount, primaryOutput, secondaryOutputsBonus?.totalBonus).map(({ id, amount }) => ({ product: id, amount })) : [], travelBonus: crewTravelBonus.totalBonus, distanceBonus: crewDistBonus.totalBonus });
+  const inputTransportDistance = sourceArrivals.distance;
+  const inputTransportTime = sourceArrivals.duration;
 
   const [outputTransportDistance, outputTransportTime] = useMemo(() => {
     if (!destinationLot?.id) return [];
@@ -188,7 +199,7 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
     ];
   }, [process, amount, primaryOutput, secondaryOutputsBonus]);
 
-  const [crewTimeRequirement, taskTimeRequirement] = useMemo(() => {
+  const [crewTimeRequirement, estimatedTaskTimeRequirement] = useMemo(() => {
     const buildingType = Building.TYPES[lot?.building?.Building?.buildingType]?.name;
     const oneWayCrewTravelTime = crewTravelTime / 2;
     return [
@@ -199,14 +210,19 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
         [oneWayCrewTravelTime, 'Return to Station'],
       ],
       [
-        [inputTransportTime, `Transport Input Materials to ${buildingType}`],
+        [inputTransportTime, `Receive Input Materials at ${buildingType}`],
         oneWayCrewTravelTime > inputTransportTime ? [oneWayCrewTravelTime - inputTransportTime, 'Delay for Crew Arrival'] : null,
         [setupTime, 'Setup for Process'],
         [processingTime, 'Run Process'],
-        [outputTransportTime, 'Transport Output Materials']
+        [outputTransportTime, 'Transport Output Materials'],
+        sourceArrivals.outputHandling > 0 ? [sourceArrivals.outputHandling, 'Handle Output Materials'] : null
       ]
     ].map(formatTimeRequirements);
-  }, [crewTravelTime, inputTransportTime, lot?.building?.Building?.buildingType, setupTime, processingTime, outputTransportTime]);
+  }, [crewTravelTime, inputTransportTime, lot?.building?.Building?.buildingType, setupTime, processingTime, outputTransportTime, sourceArrivals.outputHandling]);
+
+  const taskTimeRequirement = currentProcess?.finishTime && currentProcess?.startTime
+    ? formatTimeRequirements(currentProcess.finishTime - currentProcess.startTime)
+    : estimatedTaskTimeRequirement;
 
   const stats = useMemo(() => ([
     {
@@ -295,14 +311,16 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
   }, [finishProcess]);
 
   const productionAuthorization = useProductionAuthorization({
-    kind: 'process', crew, facility: lot?.building, origin, destination,
+    kind: 'process', crew, facility: lot?.building, origin, sources: supplies.activeEntities, destination,
     duration: taskTimeRequirement?.total, lease: leasePayment > 0 && { recipient: buildingOwner?.Crew?.delegatedTo, term: actualLeaseTerm, termPrice: leasePayment }
   });
 
   const onStartProcess = useCallback(async () => {
+    if (moduleRestriction) return;
     if ((await productionAuthorization.recheck()).status !== 'allowed') return;
     if (leasePayment && !buildingOwner?.Crew?.delegatedTo) return;
     return startProcess({
+      sources: supplies.sources,
       processId,
       primaryOutputId: primaryOutput,
       recipeTally: amount,
@@ -316,7 +334,7 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
         termPrice: leasePayment,
       }
     });
-  }, [productionAuthorization,
+  }, [moduleRestriction, supplies.sources, productionAuthorization,
     amount,
     destination,
     destinationInventory,
@@ -327,11 +345,7 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
     processId
   ]);
 
-  const isOriginSufficient = useMemo(() => {
-    if (!originInventory || !process) return false;
-    const sourceContentObj = (originInventory?.contents || []).reduce((acc, cur) => ({ ...acc, [cur.product]: cur.amount }), {});
-    return !inputArr.find((i) => (sourceContentObj[i] || 0) < process.inputs[i] * amount);
-  }, [amount, inputArr, originInventory?.contents, process]);
+  const isOriginSufficient = supplies.ready && !sourceArrivals.error;
 
   const [headerAction, gerund] = useMemo(() => {
     if (processor.processorType === Processor.IDS.REFINERY) {
@@ -437,7 +451,8 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
               increment={recipeStepSize}
               processingTime={processingTime}
               min={0}
-              max={maxAmount}
+              max={process ? Math.floor(365 * 86400 / process.recipeTime) : 1}
+              maxAvailable={originInventory ? maxAmount : 0}
               setAmount={setAmount}
             />
           </FlexSectionBlock>
@@ -445,28 +460,11 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
 
         <FlexSection style={{ width: SECTION_WIDTH }}>
 
-          <InventoryInputBlock
-            title="Input Inventory"
-            titleDetails={<TransferDistanceDetails distance={inputTransportDistance} timeBonus={crewTravelBonus.totalBonus} distanceBonus={crewDistBonus.totalBonus} />}
-            disabled={!process || stage !== actionStages.NOT_STARTED}
-            entity={origin}
-            inventorySlot={selectedOrigin?.slot}
-            inventoryBonuses={crew?._inventoryBonuses}
-            imageProps={{
-              iconOverride: <InventoryIcon />,
-            }}
-            isSourcing
-            isSelected={process && stage === actionStages.NOT_STARTED}
-            onClick={() => { setOriginSelectorOpen(true) }}
-            stage={stage}
-            style={{ flex: '0 0 30%', marginBottom: 20 }}
-            sublabel={
-              originLot
-                ? <><LocationIcon /> {formatters.lotName(originLotIndex)}</>
-                : 'Inventory'
-            }
-            transferMass={inputMass}
-            transferVolume={inputVolume} />
+          <FlexSectionBlock style={{ flex: '0 0 30%' }} bodyStyle={{ height: 'auto' }}>
+            <MaterialSources asteroidId={asteroid?.id} building={lot?.building} requirements={requirements}
+              allocations={stage !== actionStages.NOT_STARTED ? currentProcess?.sources : undefined}
+              selections={selectedOrigins} onChange={setSelectedOrigins} disabled={!process || stage !== actionStages.NOT_STARTED} />
+          </FlexSectionBlock>
 
           <FlexSectionSpacer>
             <ForwardIcon />
@@ -559,6 +557,8 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
       </ActionDialogBody>
 
       {stage === actionStages.NOT_STARTED && productionAuthorization.message && <p role="status">{productionAuthorization.message}</p>}
+      {stage === actionStages.NOT_STARTED && moduleRestriction && <p role="status">{moduleRestriction}</p>}
+      {stage === actionStages.NOT_STARTED && sourceArrivals.error && <p role="status">{sourceArrivals.error}</p>}
       <ActionDialogFooter
         crewAvailableTime={crewTimeRequirement}
         taskCompleteTime={taskTimeRequirement}
@@ -566,6 +566,7 @@ const ProcessIO = ({ asteroid, lot, processorSlot, processManager, stage, ...pro
           stage === actionStages.NOT_STARTED
           && !(
             process
+            && !moduleRestriction
             && amount >= recipeStepSize
             && originInventory
             && isOriginSufficient

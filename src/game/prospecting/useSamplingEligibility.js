@@ -1,3 +1,4 @@
+import useSimulationEnabled from '~/hooks/useSimulationEnabled';
 import { useCallback } from 'react';
 import { Entity, Lot } from '@influenceth/sdk';
 import useLot from '~/hooks/useLot';
@@ -6,6 +7,7 @@ import api from '~/lib/api';
 import { samplingDisabledReason } from './samplingEligibility';
 
 export default function useSamplingEligibility({ active, asteroidId, originIndex, selected }) {
+  const training = useSimulationEnabled();
   const originId = active && originIndex ? Lot.toId(asteroidId, originIndex) : undefined;
   const targetId = active && selected ? Lot.toId(asteroidId, selected.lot) : undefined;
   const { data: origin, isLoading: originLoading } = useLot(originId);
@@ -25,11 +27,12 @@ export default function useSamplingEligibility({ active, asteroidId, originIndex
       extractors: [], loading: permission.status === 'unresolved'
     });
     if (permissionReason) return permissionReason;
-    const target = Entity.formatEntity({ id: targetId, label: Entity.IDS.LOT });
+    if (training) return samplingDisabledReason({ hasOriginPermission: true, extractors: target?.building?.Extractors || [], loading: targetLoading });
+    const targetEntity = Entity.formatEntity({ id: targetId, label: Entity.IDS.LOT });
     const buildings = await api.getEntities({ label: Entity.IDS.BUILDING,
-      match: { 'Location.locations.uuid': target.uuid } });
+      match: { 'Location.locations.uuid': targetEntity.uuid } });
     return samplingDisabledReason({ hasOriginPermission: true,
       extractors: buildings.flatMap((building) => building.Extractors || []), loading: false });
-  }, [origin, targetId, crew, recheckAuthorization]);
+  }, [origin, targetId, target, targetLoading, training, crew, recheckAuthorization]);
   return { disabledReason, recheck };
 }

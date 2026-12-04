@@ -1,6 +1,7 @@
+import { processSources, recipeInputs } from '~/lib/processSources';
 import useFailureReporter from '../useFailureReporter';
 import { useCallback, useContext, useMemo } from 'react';
-import { DryDock, Entity, Permission } from '@influenceth/sdk';
+import { DryDock, Entity, Permission, Ship } from '@influenceth/sdk';
 
 import ChainTransactionContext from '~/contexts/ChainTransactionContext';
 import useBlockTime from '~/hooks/useBlockTime';
@@ -49,8 +50,9 @@ const useDryDockManager = (lotId, slot = 1) => {
       ));
       if (actionItem) {
         current._cachedData = actionItem.data;
-        current.origin = actionItem.event.returnValues.origin;
-        current.originSlot = actionItem.event.returnValues.originSlot;
+        current.sources = actionItem.event.returnValues.sources;
+        current.origin = actionItem.event.returnValues.sources?.[0]?.inventory || actionItem.event.returnValues.origin;
+        current.originSlot = actionItem.event.returnValues.sources?.[0]?.slot || actionItem.event.returnValues.originSlot;
         current.shipType = actionItem.event.returnValues.shipType;
         current.startTime = actionItem._startTime || actionItem.event.timestamp;
         const control = authorize('controls', [crew, slotDryDock.outputShip], [crew, slotDryDock.outputShip]);
@@ -73,8 +75,9 @@ const useDryDockManager = (lotId, slot = 1) => {
     } else {
       const startTx = getPendingTx('LeaseAndAssembleShipStart', payload) || getPendingTx('AssembleShipStart', payload);
       if (startTx) {
-        current.origin = startTx.vars.origin;
-        current.originSlot = startTx.vars.origin_slot;
+        current.sources = startTx.vars.sources;
+        current.origin = startTx.vars.sources?.[0]?.inventory || startTx.vars.origin;
+        current.originSlot = startTx.vars.sources?.[0]?.slot || startTx.vars.origin_slot;
         current.shipType = startTx.vars.ship_type;
         status = 'ASSEMBLING';
         stage = actionStages.STARTING;
@@ -88,14 +91,13 @@ const useDryDockManager = (lotId, slot = 1) => {
     ];
   }, [actionItems, blockTime, getPendingTx, getStatus, payload, slotDryDock, authorize, crew, crewCan, lot?.building]);
 
-  const startShipAssembly = useCallback((shipType, origin, originSlot, leaseDetails) => {
+  const startShipAssembly = useCallback((shipType, origin, originSlot, leaseDetails, sources) => {
     return execute(
       leaseDetails ? 'LeaseAndAssembleShipStart' : 'AssembleShipStart',
       {
         ...payload,
         ship_type: shipType,
-        origin: { id: origin.id, label: origin.label },
-        origin_slot: originSlot,
+        sources: processSources({ sources, origin, originSlot, requirements: recipeInputs(Ship.CONSTRUCTION_TYPES[shipType].requirements) }),
         lease: leaseDetails
       },
       {

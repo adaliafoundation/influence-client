@@ -1,3 +1,7 @@
+import useSimulationEnabled from '~/hooks/useSimulationEnabled';
+import useStore from '~/hooks/useStore';
+import SIMULATION_CONFIG from '~/simulation/simulationConfig';
+import { createTrainingCampaignRepository } from '../../simulation/prospectingRepository';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Address } from '@influenceth/sdk';
 import useSession from '~/hooks/useSession';
@@ -13,6 +17,7 @@ import { scopeKey } from './campaignRecord';
 const peerAddresses = () => appConfig.get('App.privateDataPeers').split(',').map((address) => address.trim()).filter(Boolean);
 
 export default function useCampaignStorage({ mode = 'local-simulation', campaignId, initialRecord, validateNewRecord } = {}) {
+  const training = useSimulationEnabled();
   const { accountAddress, chainId } = useSession(false);
   const { data: user } = useUser();
   const { privateKey, unlock } = usePrivateDataKey();
@@ -27,9 +32,9 @@ export default function useCampaignStorage({ mode = 'local-simulation', campaign
   const [attempt, setAttempt] = useState(0);
   const [backup, setBackup] = useState({ phase: 'unconfigured', error: '' });
   const identity = useMemo(() => campaignIdentity({
-    chainId, dispatcher: appConfig.get('Starknet.Address.dispatcher'), owner: accountAddress,
+    chainId: training ? appConfig.get('Starknet.chainId') : chainId, dispatcher: appConfig.get('Starknet.Address.dispatcher'), owner: training ? SIMULATION_CONFIG.accountAddress : accountAddress,
     asteroidId, originIndex, resource
-  }), [accountAddress, chainId, asteroidId, originIndex, resource]);
+  }), [accountAddress, chainId, asteroidId, originIndex, resource, training]);
 
   const connect = useCallback(async () => {
     setError('');
@@ -43,7 +48,18 @@ export default function useCampaignStorage({ mode = 'local-simulation', campaign
   }, [accountAddress, user?.publicKey, privateKey, unlock]);
 
   useEffect(() => {
-    if (!active || !privateKey || !identity || !user?.publicKey) return undefined;
+    if (!training || !active || !identity) return undefined;
+    const repository = createTrainingCampaignRepository(identity,
+      () => useStore.getState().simulation.prospectingCampaigns || {},
+      records => useStore.getState().dispatchSimulationState('prospectingCampaigns', records));
+    attach(repository, identity);
+    return () => {
+      if (useProspecting.getState().storage?.repository === repository) useProspecting.getState().lockStorage();
+    };
+  }, [training, active, identity, attach]);
+
+  useEffect(() => {
+    if (training || !active || !privateKey || !identity || !user?.publicKey) return undefined;
     if (mode === 'chain' && (!campaignId || !initialRecord)) return undefined;
     try { assertInboxKey(privateKey, user.publicKey); }
     catch (e) { setError(e.message); return undefined; }
@@ -105,7 +121,7 @@ export default function useCampaignStorage({ mode = 'local-simulation', campaign
       transport?.stop().catch(() => {});
       if (useProspecting.getState().storage?.repository === repository) useProspecting.getState().lockStorage();
     };
-  }, [active, privateKey, identity, user?.publicKey, attach, attempt, mode, campaignId, initialRecord, validateNewRecord]);
+  }, [training, active, privateKey, identity, user?.publicKey, attach, attempt, mode, campaignId, initialRecord, validateNewRecord]);
 
   const owner = accountAddress ? Address.toStandard(accountAddress) : null;
   useEffect(() => () => detach(), [owner, detach]);
@@ -120,7 +136,7 @@ export default function useCampaignStorage({ mode = 'local-simulation', campaign
     pending: 'Encrypted local save · remote backup pending',
     synced: 'Encrypted local save · backed up to configured peers'
   })[backup.phase];
-  return { connect, error, unlocking, backupLabel, backupError: backup.error,
-    unlocked: !!privateKey,
+  return { connect, error, unlocking, backupLabel: training ? 'Training campaign saved on this device' : backupLabel, backupError: backup.error,
+    unlocked: training || !!privateKey,
     canRecover: !!(accountAddress && user?.hasSeed && user?.publicKey) };
 }

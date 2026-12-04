@@ -1,3 +1,9 @@
+import { getDockGroundDelay } from '~/lib/buildingCapabilities';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import useBlockTime from '~/hooks/useBlockTime';
+import { getShipMovementDisabledReason } from '~/lib/inventoryLogistics';
+import WarningAlert from '~/components/WarningAlert';
+import { WarningIcon } from '~/components/Icons';
 import AuthorizationNotice from '~/components/AuthorizationNotice';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Crewmate, Dock, Entity, Inventory, Lot, Product, Ship, Time } from '@influenceth/sdk';
@@ -39,6 +45,7 @@ import useAsteroid from '~/hooks/useAsteroid';
 
 const LandShip = ({ asteroid, manager, ship, stage, ...props }) => {
   const { currentDockingAction, dockShip } = manager;
+  const blockTime = useBlockTime();
   const { crew, authorize } = useCrewContext();
 
   // TODO: should this default to hopper-assisted if no propellant?
@@ -67,9 +74,9 @@ const LandShip = ({ asteroid, manager, ship, stage, ...props }) => {
   }, [crew]);
 
   const groundDelay = useMemo(() => {
-    const delay = destinationLot?.building ? Dock.Entity.getGroundDelay(destinationLot.building) : 0;
-    return Time.toRealDuration(delay, crew?._timeAcceleration);
-  }, [crew?._timeAcceleration, destinationLot?.building]);
+    const delay = destinationLot?.building ? getDockGroundDelay(destinationLot.building) : 0;
+    return Time.toRealDuration(delay, crew?._timeAcceleration) + Math.max(0, (destinationLot?.building?.Dock?.readyAt || 0) - blockTime);
+  }, [crew?._timeAcceleration, destinationLot?.building, blockTime]);
 
   const [escapeVelocity, propellantRequirement, poweredTime, tugTime] = useMemo(() => {
     const escapeVelocity = Asteroid.Entity.getEscapeVelocity(asteroid) * 1000;
@@ -107,6 +114,9 @@ const LandShip = ({ asteroid, manager, ship, stage, ...props }) => {
       powered ? [poweredTime, 'Powered Landing'] : [tugTime, 'Tug to Surface'],
     ]);
   }, [groundDelay, powered, poweredTime, tugTime]);
+
+  const inventoryV2 = useInventoryV2();
+  const storageReason = getShipMovementDisabledReason(ship, crew?._inventoryBonuses, blockTime, inventoryV2);
 
   const stats = useMemo(() => ([
     {
@@ -265,10 +275,11 @@ const LandShip = ({ asteroid, manager, ship, stage, ...props }) => {
       </ActionDialogBody>
 
       {stage === actionStages.NOT_STARTED && destinationLot?.building && <AuthorizationNotice authorization={authorize('spaceportProtection', [crew, ship, destinationLot.building], [crew, ship, destinationLot.building])} deniedMessage="Docking requires permission for your crew or this ship." />}
+      {storageReason && <WarningAlert severity="warning"><div><WarningIcon /></div><div>{storageReason}</div></WarningAlert>}
       <ActionDialogFooter
         crewAvailableTime={launchTime}
         taskCompleteTime={launchTime}
-        disabled={(powered && propellantRequirement > propellantLoaded) || (destinationLot?.building && authorize('spaceportProtection', [crew, ship, destinationLot.building], [crew, ship, destinationLot.building]).status !== 'allowed')}
+        disabled={!!storageReason || (powered && propellantRequirement > propellantLoaded) || (destinationLot?.building && authorize('spaceportProtection', [crew, ship, destinationLot.building], [crew, ship, destinationLot.building]).status !== 'allowed')}
         goLabel="Land"
         onGo={onLand}
         stage={stage}

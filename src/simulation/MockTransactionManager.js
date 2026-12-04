@@ -1,5 +1,9 @@
+import { applyTrainingTransaction, trainingTransactionKeys } from './transactions';
+import { getTrainingProductionTiming } from './productionTiming';
+import useAsteroid from '~/hooks/useAsteroid';
+import { getCrewAbilityBonuses } from '~/lib/utils';
 import { useCallback, useEffect, useRef } from 'react';
-import { Asteroid, Building, Entity, Lot, Process, Product, Ship } from '@influenceth/sdk';
+import { Asteroid, Building, Crewmate, Entity, Lot, Process, Product, Ship } from '@influenceth/sdk';
 import { camelCase } from 'lodash';
 
 import useCrewContext from '~/hooks/useCrewContext';
@@ -17,6 +21,7 @@ const nowSec = () => Math.floor(Date.now() / 1e3);
 const MockTransactionManager = () => {
   const { crew, pendingTransactions } = useCrewContext();
   const simulation = useSimulationState();
+  const { data: trainingAsteroid } = useAsteroid(SIMULATION_CONFIG.asteroidId);
   const getActivityConfig = useGetActivityConfig();
 
   const dispatchPendingTransactionComplete = useStore((s) => s.dispatchPendingTransactionComplete);
@@ -30,6 +35,44 @@ const MockTransactionManager = () => {
   const createAlert = useStore(s => s.dispatchAlertLogged);
 
   const simulateResultingEvent = useCallback((tx) => {
+    if (trainingTransactionKeys.includes(tx.key)) {
+      try {
+        const current = useStore.getState().simulation;
+        const ability = id => getCrewAbilityBonuses(id, crew).totalBonus;
+        const processType = Process.TYPES[tx.vars.process]?.processorType;
+        const processingAbility = processType === 1 ? Crewmate.ABILITY_IDS.REFINING_TIME
+          : processType === 3 ? Crewmate.ABILITY_IDS.REACTION_TIME : Crewmate.ABILITY_IDS.MANUFACTURING_TIME;
+        const resource = tx.meta?.resourceId;
+        const asteroidBonus = resource ? Asteroid.Entity.getBonusByResource(trainingAsteroid, resource).totalBonus : 1;
+        const now = Math.floor(Date.now() / 1000) + (current.timeOffset || 0);
+        const next = applyTrainingTransaction(current, tx.key, tx.vars, Math.floor(Date.now() / 1000) + (current.timeOffset || 0), {
+          timeAcceleration: crew._timeAcceleration, inventoryBonuses: crew._inventoryBonuses, asteroid: trainingAsteroid,
+          getTiming: job => getTrainingProductionTiming(current, { crew, now,
+            travelBonus: ability(Crewmate.ABILITY_IDS.HOPPER_TRANSPORT_TIME), distanceBonus: ability(Crewmate.ABILITY_IDS.FREE_TRANSPORT_DISTANCE) }, job),
+          constructionBonus: ability(Crewmate.ABILITY_IDS.CONSTRUCTION_TIME),
+          recoveryBonus: ability(Crewmate.ABILITY_IDS.DECONSTRUCTION_YIELD),
+          assemblyBonus: ability(Crewmate.ABILITY_IDS.SHIP_INTEGRATION_TIME),
+          processingBonus: ability(processingAbility), secondaryBonus: ability(Crewmate.ABILITY_IDS.SECONDARY_REFINING_YIELD),
+          extractionBonus: ability(Crewmate.ABILITY_IDS.EXTRACTION_TIME) * asteroidBonus
+        });
+        const previousActivities = new Set((current.actionItems || []).map(item => item.id));
+        next.actionItems = (next.actionItems || []).map(item => previousActivities.has(item.id) ? item : {
+          ...item, data: { crew: { id: crew.id, label: crew.label, uuid: crew.uuid, Crew: crew.Crew, Location: crew.Location },
+            crewmates: crew._crewmates.map(({ id, label, uuid, Crewmate }) => ({ id, label, uuid, Crewmate })),
+            station: crew._station, ...item.data }
+        });
+        for (const field of ['lots', 'moduleDeliveries', 'moduleDeliveryNonce', 'taskReadyAt', 'crewReadyAt', 'actionItems', 'shipNonce']) {
+          if (next[field] !== undefined) dispatchSimulationState(field, next[field]);
+        }
+      } catch (error) {
+        createAlert({ type: 'GenericAlert', data: { content: error.message }, duration: 10000 });
+        dispatchPendingTransactionComplete(tx.txHash, 'failed');
+        return;
+      }
+      dispatchPendingTransactionComplete(tx.txHash);
+      return;
+    }
+    const nowSec = () => Math.floor(Date.now() / 1000) + (simulation.timeOffset || 0);
     // let activities = [];
     let activityResolutions = [];
     let events = [];
@@ -281,121 +324,6 @@ const MockTransactionManager = () => {
         break;
       }
 
-      case 'FlexibleExtractResourceStart':
-      case 'ExtractResourceStart': {
-
-        // subtract yield from deposit, add to warehouse
-        dispatchSimulationLotState(tx.meta.lotId, { depositYieldRemaining: simulation.lots[tx.meta.lotId].depositYield - tx.vars.yield });
-        dispatchSimulationAddToInventory(tx.vars.destination, tx.vars.destination_slot, tx.meta.resourceId, tx.vars.yield);
-
-        crewBusyTime = 0; // TODO: travel time + 20% extraction time + return
-        taskBusyTime = 86400; // TODO: extraction time + travel time
-
-        // mimic event
-        events.push({
-          event: 'ResourceExtractionStarted',
-          name: 'ResourceExtractionStarted',
-          logIndex: 1,
-          transactionIndex: 1,
-          transactionHash: tx.txHash,
-          timestamp: nowSec(),
-          returnValues: transformReturnValues({
-            ...tx.vars,
-            resource: tx.meta.resourceId,
-            finish_time: nowSec() + taskBusyTime,
-            caller: SIMULATION_CONFIG.accountAddress
-          }),
-          _entities: [
-            tx.vars.deposit,
-            tx.vars.destination,
-            tx.vars.extractor,
-            tx.vars.caller_crew
-          ]
-        });
-        break;
-      }
-
-      case 'ProcessProductsStart': {
-        const process = Process.TYPES[tx.vars.process];
-
-        // subtract inputs from warehouse
-        Object.keys(process.inputs).forEach((resource) => {
-          dispatchSimulationAddToInventory(tx.vars.origin, tx.vars.origin_slot, resource, -process.inputs[resource] * tx.vars.recipes);
-        });
-        
-        // add outputs to warehouse
-        // TODO (maybe): account for target_output
-        Object.keys(process.outputs).forEach((resource) => {
-          dispatchSimulationAddToInventory(tx.vars.destination, tx.vars.destination_slot, resource, process.outputs[resource] * tx.vars.recipes);
-        });
-
-        crewBusyTime = 0; // TODO: travel time + 20% extraction time + return
-        taskBusyTime = 86400; // TODO: processing time + travel time
-
-        // mimic event
-        events.push({
-          event: 'MaterialProcessingStarted',
-          name: 'MaterialProcessingStarted',
-          logIndex: 1,
-          transactionIndex: 1,
-          transactionHash: tx.txHash,
-          timestamp: nowSec(),
-          returnValues: transformReturnValues({
-            ...tx.vars,
-            // inputs,
-            // outputs,
-            finish_time: nowSec() + taskBusyTime,
-            caller: SIMULATION_CONFIG.accountAddress
-          }),
-          _entities: [
-            tx.vars.destination,
-            tx.vars.origin,
-            tx.vars.processor,
-            tx.vars.caller_crew
-          ]
-        });
-        break;
-      }
-
-      case 'AssembleShipStart': {
-        const process = Process.TYPES[Process.IDS.LIGHT_TRANSPORT_INTEGRATION];
-
-        // subtract inputs from warehouse
-        Object.keys(process.inputs).forEach((resource) => {
-          dispatchSimulationAddToInventory(tx.vars.origin, tx.vars.origin_slot, resource, -process.inputs[resource]);
-        });
-
-        // put ship on empty lot
-        const emptyLotId = Object.keys(simulation.lots).find((lotId) => !simulation.lots[lotId].buildingId);
-        dispatchSimulationLotState(emptyLotId, { shipId: SIMULATION_CONFIG.shipId });
-
-        crewBusyTime = 0; // TODO: travel time + 20% build time + return
-        taskBusyTime = 86400; // TODO: assembly time time + travel time
-
-        // mimic event
-        events.push({
-          event: 'ShipAssemblyStartedV1',
-          name: 'ShipAssemblyStarted',
-          logIndex: 1,
-          transactionIndex: 1,
-          transactionHash: tx.txHash,
-          timestamp: nowSec(),
-          returnValues: transformReturnValues({
-            ...tx.vars,
-            ship: { id: SIMULATION_CONFIG.shipId, label: Entity.IDS.SHIP },
-            finish_time: nowSec() + taskBusyTime,
-            caller: SIMULATION_CONFIG.accountAddress
-          }),
-          _entities: [
-            { id: SIMULATION_CONFIG.shipId, label: Entity.IDS.SHIP },
-            tx.vars.dry_dock,
-            tx.vars.origin,
-            tx.vars.caller_crew
-          ]
-        });
-        break;
-      }
-
       case 'StationCrew': {
         dispatchSimulationState('crewLocation', [
           Entity.formatEntity(tx.vars.destination),
@@ -592,7 +520,7 @@ const MockTransactionManager = () => {
 
     // tx complete
     dispatchPendingTransactionComplete(tx.txHash);
-  }, [simulation, crew]);
+  }, [simulation, crew, trainingAsteroid]);
 
   const processed = useRef([]);
   useEffect(() => {

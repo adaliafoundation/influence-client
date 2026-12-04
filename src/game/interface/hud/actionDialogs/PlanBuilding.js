@@ -1,3 +1,4 @@
+import useBuildingConstruction from '~/hooks/useBuildingConstruction';
 
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
@@ -56,7 +57,8 @@ const PlanBuilding = ({ asteroid, lot, constructionManager, stage, ...props }) =
     setSiteSelectorOpen();
   }
 
-  const buildingRequirements = useMemo(() => getBuildingRequirements({ Building: { buildingType } }), [buildingType]);
+  const construction = useBuildingConstruction(buildingType);
+  const buildingRequirements = useMemo(() => getBuildingRequirements({ Building: { buildingType } }, [], construction), [buildingType, construction]);
 
   return (
     <>

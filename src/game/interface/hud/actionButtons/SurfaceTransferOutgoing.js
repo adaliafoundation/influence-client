@@ -16,7 +16,7 @@ const isVisible = ({ crew, lot, ship }) => {
   return crew && ((entity?.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE));
 };
 
-const SurfaceTransferOutgoing = ({ asteroid, blockTime, crew, lot, ship, onSetAction, dialogProps = {}, _disabled, _disabledReason }) => {
+const SurfaceTransferOutgoing = ({ asteroid, blockTime, crew, lot, ship, onSetAction, simulationActions = [], dialogProps = {}, _disabled, _disabledReason }) => {
   const { crewAuthorization } = useCrewContext();
   const origin = useMemo(() => ship || lot?.surfaceShip || lot?.building, [ship, lot]);
   const { data: inventoryOrders } = useOrdersByInventory(origin);
@@ -92,10 +92,10 @@ const SurfaceTransferOutgoing = ({ asteroid, blockTime, crew, lot, ship, onSetAc
     const hasMass = (origin.Inventories || []).find((i) => i.status === Inventory.STATUSES.AVAILABLE && i.mass > 0);
     if (!hasMass) return 'inventory empty';
 
-    return getCrewDisabledReason({ crewAuthorization,
+    return getCrewDisabledReason({ isAllowedInSimulation: simulationActions.includes('SurfaceTransferOutgoing'), crewAuthorization,
       asteroid, blockTime, crew, permission: Permission.IDS.REMOVE_PRODUCTS, permissionTarget: origin, requireReady: false
     });
-  }, [crewAuthorization, _disabled, _disabledReason, origin, blockTime, crew]);
+  }, [crewAuthorization, _disabled, _disabledReason, origin, blockTime, crew, simulationActions]);
 
   return (
     <>

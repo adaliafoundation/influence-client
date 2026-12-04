@@ -1,3 +1,8 @@
+jest.mock('~/simulation/simulationConfig', () => ({ accountAddress: '0x123' }), { virtual: true });
+let mockTraining = false;
+let mockTrainingRecords = {};
+jest.mock('~/hooks/useStore', () => ({ getState: () => ({ simulation: { prospectingCampaigns: mockTrainingRecords }, dispatchSimulationState: (key, records) => { mockTrainingRecords = records; } }) }), { virtual: true });
+jest.mock('~/hooks/useSimulationEnabled', () => () => mockTraining, { virtual: true });
 import { act, renderHook, waitFor } from '@testing-library/react';
 import useCampaignStorage from './useCampaignStorage';
 import { useProspecting } from './store';
@@ -6,7 +11,7 @@ import { createPrivateDataTransport } from '~/lib/privateData/transport.mjs';
 
 let mockKey, mockRepository, mockTransport;
 jest.mock('~/appConfig', () => ({ appConfig: { get: (key) => ({
-  'App.enableDevTools': true, 'App.privateDataPeers': '/test/peer', 'Starknet.Address.dispatcher': '0x1'
+  'App.enableDevTools': true, 'App.privateDataPeers': '/test/peer', 'Starknet.Address.dispatcher': '0x1', 'Starknet.chainId': '0x1'
 })[key] } }), { virtual: true });
 jest.mock('~/hooks/useSession', () => () => ({ accountAddress: '0x1', chainId: '0x1' }), { virtual: true });
 jest.mock('~/hooks/useUser', () => () => ({ data: { publicKey: 'PUBLIC', hasSeed: true } }), { virtual: true });
@@ -22,6 +27,8 @@ jest.mock('~/lib/privateData/transport.mjs', () => ({ createPrivateDataTransport
 
 beforeEach(() => {
   Object.defineProperty(global, 'crypto', { configurable: true, value: require('node:crypto').webcrypto });
+  mockTraining = false;
+  mockTrainingRecords = {};
   mockKey = 'KEY';
   mockRepository = {
     load: jest.fn(async () => null), save: jest.fn(async (_, revision) => revision + 1),
@@ -64,4 +71,23 @@ it('blocks recovery when a peer returns a forged private record', async () => {
   await waitFor(() => expect(useProspecting.getState().storageStatus).toBe('error'));
   expect(useProspecting.getState().message).toContain('authentication failed');
   expect(mockRepository.save).not.toHaveBeenCalled();
+});
+
+it('saves training campaigns without keys or private-data network calls', async () => {
+  jest.clearAllMocks();
+  mockTraining = true;
+  mockKey = null;
+  const { result, unmount } = renderHook(() => useCampaignStorage());
+  await waitFor(() => expect(useProspecting.getState().storageStatus).toBe('ready'));
+  expect(Object.values(mockTrainingRecords)).toHaveLength(1);
+  expect(result.current.unlocked).toBe(true);
+  expect(result.current.backupLabel).toContain('Training');
+  expect(createCampaignRepository).not.toHaveBeenCalled();
+  expect(createPrivateDataTransport).not.toHaveBeenCalled();
+  const context = useProspecting.getState().context;
+  unmount();
+  useProspecting.getState().open(1, 1, 1);
+  renderHook(() => useCampaignStorage());
+  await waitFor(() => expect(useProspecting.getState().storageStatus).toBe('ready'));
+  expect(useProspecting.getState().context).toBe(context);
 });

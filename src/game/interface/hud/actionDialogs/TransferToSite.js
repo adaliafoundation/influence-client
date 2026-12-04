@@ -1,3 +1,6 @@
+import useBuildingConstruction from '~/hooks/useBuildingConstruction';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { getStorageConfig } from '~/lib/inventoryLogistics';
 import { useActionSubmission } from '~/contexts/ActionSubmissionContext';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Asteroid, Crewmate, Entity, Inventory, Lot, Permission, Product } from '@influenceth/sdk';
@@ -33,6 +36,7 @@ import { ActionDialogInner, useAsteroidAndLot } from '../ActionDialog';
 import actionStage from '~/lib/actionStages';
 
 const TransferToSite = ({ asteroid, lot: destinationLot, deliveryManager, stage, ...props }) => {
+  const inventoryV2 = useInventoryV2();
   const createAlert = useStore(s => s.dispatchAlertLogged);
   const onSetAction = props.onSetAction;
   const submission = useActionSubmission();
@@ -74,9 +78,10 @@ const TransferToSite = ({ asteroid, lot: destinationLot, deliveryManager, stage,
   }, [originLot, origin]);
   const originInventory = useMemo(() => (originEntity?.Inventories || []).find((i) => i.slot === origin?.slot), [originEntity, origin]);
 
+  const construction = useBuildingConstruction(destinationLot?.building?.Building?.buildingType);
   const buildingRequirements = useMemo(
-    () => getBuildingRequirements(destinationLot?.building, currentDeliveryActions),
-    [destinationLot?.building, currentDeliveryActions]
+    () => getBuildingRequirements(destinationLot?.building, currentDeliveryActions, construction),
+    [destinationLot?.building, currentDeliveryActions, construction]
   );
 
   useEffect(() => {
@@ -176,7 +181,7 @@ const TransferToSite = ({ asteroid, lot: destinationLot, deliveryManager, stage,
   ]), [totalMass, totalVolume, transportDistance, transportTime?.total]);
 
   const onStartDelivery = useCallback(() => {
-    const destInventoryConfig = Inventory.getType(destinationInventory?.inventoryType, crew?._inventoryBonuses) || {};
+    const destInventoryConfig = getStorageConfig(destinationInventory?.inventoryType, crew?._inventoryBonuses, inventoryV2) || {};
     if (destinationInventory) {
       destInventoryConfig.massConstraint -= ((destinationInventory.mass || 0) + (destinationInventory.reservedMass || 0));
       destInventoryConfig.volumeConstraint -= ((destinationInventory.volume || 0) + (destinationInventory.reservedVolume || 0));
@@ -198,7 +203,7 @@ const TransferToSite = ({ asteroid, lot: destinationLot, deliveryManager, stage,
       destinationSlot: destinationInventory?.slot,
       contents: selectedItems
     }, { asteroidId: asteroid?.id, lotId: originLot?.id });
-  }, [crew?._inventoryBonuses, originInventory, destinationInventory, selectedItems, asteroid?.id, originLot?.id]);
+  }, [crew?._inventoryBonuses, originInventory, destinationInventory, selectedItems, asteroid?.id, originLot?.id, inventoryV2]);
 
   useEffect(() => {
     if (destinationLot?.building && !buildingRequirements.find((r) => r.inNeed > 0)) {

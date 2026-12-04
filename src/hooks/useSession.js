@@ -15,7 +15,7 @@ const useSession = (includeSimulationOverrides = true) => {
     if (includeSimulationOverrides && simulationEnabled && !context?.accountAddress) {
       return [
         simulationState,
-        Math.floor(Date.now() / 100e3) * 100
+        Math.floor(Date.now() / 100e3) * 100 + (simulationState.timeOffset || 0)
       ];
     }
     return [null, null];

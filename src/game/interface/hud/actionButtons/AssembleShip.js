@@ -1,6 +1,6 @@
 import useCrewContext from '~/hooks/useCrewContext';
 import { useCallback, useMemo } from 'react';
-import { DryDock, Permission } from '@influenceth/sdk';
+import { Permission } from '@influenceth/sdk';
 
 import { AssembleShipIcon } from '~/components/Icons';
 import useDryDockManager from '~/hooks/actionManagers/useDryDockManager';
@@ -20,14 +20,14 @@ const isVisible = ({ building, crew }) => {
   return crew && building && building.DryDocks?.length > 0;
 };
 
-const AssembleShip = ({ asteroid, blockTime, crew, lot, onSetAction, simulation, simulationActions, _disabled }) => {
+const AssemblySlot = ({ dryDock, asteroid, blockTime, crew, lot, onSetAction, simulation, simulationActions, _disabled }) => {
   const { crewAuthorization } = useCrewContext();
-  const { assemblyStatus, currentAssembly } = useDryDockManager(lot?.id);
+  const { assemblyStatus, currentAssembly } = useDryDockManager(lot?.id, dryDock.slot);
   const setCoachmarkRef = useCoachmarkRefSetter();
 
   const handleClick = useCallback(() => {
-    onSetAction('ASSEMBLE_SHIP');
-  }, [onSetAction]);
+    onSetAction('ASSEMBLE_SHIP', { dryDockSlot: dryDock.slot });
+  }, [onSetAction, dryDock.slot]);
 
   const prepaidLeaseConfig = useMemo(() => {
     return getProcessorLeaseConfig(lot?.building, Permission.IDS.ASSEMBLE_SHIP, crew, blockTime, crewAuthorization(Permission.IDS.ASSEMBLE_SHIP, lot?.building));
@@ -51,12 +51,12 @@ const AssembleShip = ({ asteroid, blockTime, crew, lot, onSetAction, simulation,
     }
   }, [crewAuthorization, _disabled, assemblyStatus, asteroid, blockTime, crew, currentAssembly, prepaidLeaseConfig, lot?.building, simulationActions]);
   
-  const finishTime = lot?.building?.DryDocks.find((dryDock) => dryDock.status === DryDock.STATUSES.RUNNING)?.finishTime;
+  const finishTime = dryDock.finishTime;
 
   return (
     <ActionButton
       ref={setCoachmarkRef(COACHMARK_IDS.actionButtonAssembleShip)}
-      label={labelDict[assemblyStatus]}
+      label={`${labelDict[assemblyStatus]}${lot.building.DryDocks.length > 1 ? ` · Dock ${dryDock.slot}` : ''}`}
       labelAddendum={disabledReason}
       flags={{
         disabled: _disabled || disabledReason,
@@ -70,6 +70,9 @@ const AssembleShip = ({ asteroid, blockTime, crew, lot, onSetAction, simulation,
       sequenceDelay={!crew?._ready && assemblyStatus === 'READY' ? crew?.Crew?.readyAt : null} />
   );
 };
+
+const AssembleShip = props => (props.lot?.building?.DryDocks || []).map(dryDock =>
+  <AssemblySlot key={dryDock.slot} {...props} dryDock={dryDock} />);
 
 const actionDefinition = { Component: AssembleShip, isVisible };
 

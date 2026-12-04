@@ -1,3 +1,5 @@
+import { trainingClaimUpdate } from '../../simulation/prospectingClaim';
+import useSimulationEnabled from '~/hooks/useSimulationEnabled';
 import { useEffect, useMemo, useState } from 'react';
 import styled from 'styled-components';
 import { Asteroid, Entity, Lot, Product, Prospecting } from '@influenceth/sdk';
@@ -134,6 +136,7 @@ function SegmentQuality({ cell }) {
 }
 
 export default function ProspectingHUD() {
+  const training = useSimulationEnabled();
   const asteroidId = useStore((s) => s.asteroids.origin);
   const dispatchResourceMapSelect = useStore((s) => s.dispatchResourceMapSelect);
   const dispatchResourceMapToggle = useStore((s) => s.dispatchResourceMapToggle);
@@ -149,6 +152,15 @@ export default function ProspectingHUD() {
     initialRecord: chain.initialRecord, validateNewRecord: chain.validateNewRecord } : undefined);
   const proving = useCampaignProof();
   const { crew } = useCrewContext();
+  const [trainingError, setTrainingError] = useState('');
+  const saveTrainingClaim = () => {
+    try {
+      const { lotId, update } = trainingClaimUpdate(useStore.getState().simulation, useProspecting.getState());
+      useStore.getState().dispatchSimulationLotState(lotId, update);
+      setTrainingError('');
+      p.close();
+    } catch (error) { setTrainingError(error.message); }
+  };
   const [supply, setSupply] = useState(null);
   const [selectSupply, setSelectSupply] = useState(false);
   const starterSample = hasStarterCoreSampleEntitlement(crew);
@@ -210,7 +222,7 @@ export default function ProspectingHUD() {
   ];
   if (!enabled || !p.active || !lotId || zoom !== 'in' || launcher) return null;
   return (
-    <Panel aria-label={chain.enabled ? 'Prospecting campaign' : 'Prospecting playtest'}>
+    <Panel aria-label={training ? 'Prospecting training' : chain.enabled ? 'Prospecting campaign' : 'Prospecting playtest'}>
           <ResourceHeader>
             <ResourceThumbnail resource={Product.TYPES[p.resource]} size="56px" />
             <div>
@@ -222,7 +234,7 @@ export default function ProspectingHUD() {
           <SampleBudget used={p.history.length} />
           <Note role="status">{p.busy ? 'Saving private campaign…'
             : p.storageStatus === 'ready' ? storage.backupLabel
-              : 'Private campaign locked'}</Note>
+              : training ? 'Preparing training campaign…' : 'Private campaign locked'}</Note>
           {storage.backupError && <Note role="status">Backup pending: {storage.backupError}</Note>}
           {chain.enabled && <>
             {chain.error && <Outcome role="alert">{chain.error}</Outcome>}
@@ -236,9 +248,9 @@ export default function ProspectingHUD() {
             {chain.historyError && <Note>Campaign history is unavailable: {chain.historyError}</Note>}
             {!chain.campaign && <Note>{chain.occupying
               ? `This lot has campaign #${chain.occupying.id} for ${Product.TYPES[chain.occupying.resource]?.name}. Its replacement deadline is ${new Date(chain.occupying.replaceableAt * 1000).toLocaleString()}.`
-              : 'Start a campaign to commit samples on chain.'}</Note>}
+              : 'Start a campaign to explore this area.'}</Note>}
           </>}
-          {p.storageStatus !== 'ready' && !p.busy && !(chain.enabled && storage.unlocked && !chain.campaign) && (
+          {!training && p.storageStatus !== 'ready' && !p.busy && !(chain.enabled && storage.unlocked && !chain.campaign) && (
             <>
               <Outcome>{storage.error || p.message || 'Unlock private data with your account to recover or save this campaign.'}</Outcome>
               <Actions>
@@ -321,30 +333,32 @@ export default function ProspectingHUD() {
             </Button>
             <Button size="small" onClick={() => { p.close(); dispatchHudMenuOpened('RESOURCES'); }}>Resources</Button>
           </Actions>
-          {p.finalized && (
+          {training && p.finalized && <Actions><Button size="small" onClick={saveTrainingClaim}>Create claim</Button></Actions>}
+          {trainingError && <Outcome role="status">{trainingError}</Outcome>}
+          {p.finalized && !training && (
             <>
               <Actions>
                 <Button size="small" disabled={proving.busy || proving.phase === 'verified'} onClick={proving.prove}>
-                  {proving.phase === 'verified' ? 'Proof verified' : proving.busy ? 'Preparing proof…' : 'Generate proof'}
+                  {proving.phase === 'verified' ? 'Claim ready' : proving.busy ? 'Preparing claim…' : 'Prepare claim'}
                 </Button>
                 {proving.busy && <Button size="small" onClick={proving.cancel}>Cancel</Button>}
                 {chain.enabled && proving.phase === 'verified' && !chain.campaign?.closed &&
                   <Button size="small" disabled={p.busy || p.chainOperation?.stage === 'submitted'} onClick={() => chain.finalize(proving.result)}>
-                    {p.chainOperation?.stage === 'submitted' ? 'Claim submitted…' : 'Create claim on chain'}
+                    {p.chainOperation?.stage === 'submitted' ? 'Claim submitted…' : 'Create claim'}
                   </Button>}
               </Actions>
               <Note role="status">{proving.error || ({
-                downloading: 'Downloading and checking proving assets…',
-                proving: 'Generating Groth16 proof in your browser…',
-                verifying: 'Verifying the proof against your saved claim…',
-                verified: 'Proof verified locally · no transaction submitted'
+                downloading: 'Preparing claim…',
+                proving: 'Preparing claim…',
+                verifying: 'Checking claim…',
+                verified: 'Ready to submit'
               })[proving.phase]}</Note>
             </>
           )}
           <Actions>{chain.enabled
             ? chain.campaign && !chain.campaign.closed && <Button size="small" disabled={p.busy || proving.busy || p.chainOperation?.stage === 'submitted' || p.storageStatus !== 'ready'} onClick={chain.abandon}>Abandon campaign</Button>
-            : <Button size="small" disabled={p.busy || proving.busy || p.storageStatus !== 'ready'} onClick={p.reset}>New playtest</Button>}</Actions>
-          <Note>{chain.enabled ? 'Chain campaign · encrypted private observations' : 'Local simulation · encrypted on this device'}</Note>
+            : <Button size="small" disabled={p.busy || proving.busy || p.storageStatus !== 'ready'} onClick={p.reset}>New campaign</Button>}</Actions>
+          <Note>{training ? 'Training simulation' : 'Encrypted private observations'}</Note>
           {selectSupply && <InventorySelectionDialog asteroidId={p.asteroidId} isSourcing
             otherEntity={{ label: Entity.IDS.LOT, id: Lot.toId(p.asteroidId, p.originIndex) }}
             itemIds={[Product.IDS.CORE_DRILL]} requirePresenceOfItemIds

@@ -169,14 +169,16 @@ export const useAsteroidAndLot = (props = {}) => {
   const { data: asteroid, isLoading: asteroidIsLoading } = useAsteroid(props.asteroidId || lotAsteroidId);
   const { data: lot, isLoading: lotIsLoading } = useLot(lotId);
 
-  // close dialog if cannot load asteroid and lot
+  const requireLot = props.requireLot !== false;
+
+  // Orbital actions require the asteroid but have no surface lot.
   useEffect(() => {
-    if (!asteroid || !lot) {
+    if (!asteroid || (requireLot && !lot)) {
       if (!asteroidIsLoading && !lotIsLoading) {
         if (props.onClose) props.onClose();
       }
     }
-  }, [asteroid, lot, asteroidIsLoading, lotIsLoading]);
+  }, [asteroid, lot, asteroidIsLoading, lotIsLoading, requireLot]);
 
   return {
     asteroid,

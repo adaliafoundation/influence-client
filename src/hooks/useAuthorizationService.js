@@ -79,7 +79,8 @@ const useAuthorizationService = ({ provider, blockNumber, blockTime, accountAddr
     if (type === 'entities' && Array.isArray(event.query.state.data)) updateEntities(event.query.state.data);
   }), [queryClient, updateEntities]);
 
-  const authorize = useCallback((method, args, entities = []) => {
+  const authorize = useCallback((method, args, suppliedEntities = []) => {
+    const entities = suppliedEntities.filter(entity => entity?.label != null && entity?.id != null);
     if (args.some(arg => arg == null)) return checkingAuthorization;
     const displayKey = serialize([method, args], true);
     const key = serialize([method, args, entities]);

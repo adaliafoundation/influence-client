@@ -1,13 +1,13 @@
 import useStore from './useStore';
 import { reportFailure } from '../lib/errorReporting';
 import { errorMessages } from '../lib/errorMessages';
-import { Time } from '@influenceth/sdk';
+import { Permission, Time } from '@influenceth/sdk';
 import { useMemo } from 'react';
 import useCrewContext from './useCrewContext';
 import useBlockTime from './useBlockTime';
 import { acquisitionMatches, productionChecks } from '~/lib/productionAuthorization';
 
-const useProductionAuthorization = ({ kind, crew, facility, origin, destination, deposit, duration, lease, purchase }) => {
+const useProductionAuthorization = ({ kind, crew, facility, origin, sources = [], destination, deposit, duration, lease, purchase }) => {
   const { authorize, recheckAuthorization, retryAuthorization } = useCrewContext();
   const blockTime = useBlockTime();
   const createAlert = useStore(s => s.dispatchAlertLogged);
@@ -26,7 +26,8 @@ const useProductionAuthorization = ({ kind, crew, facility, origin, destination,
   const decision = productionDecision || checks.find(check => check.status !== 'allowed') || { status: 'allowed' };
   const acquisitions = { lease, purchase };
   const hasSelections = !!(kind === 'baseline' ? facility : kind === 'extract' ? deposit : origin) && (kind === 'assemble' || !!destination);
-  const allowed = hasSelections && (!lease && !purchase ? decision.status === 'allowed'
+  const sourceChecks = sources.map(source => authorize('can', [crew, source, Permission.IDS.REMOVE_PRODUCTS], [crew, source]));
+  const allowed = sourceChecks.every(check => check.status === 'allowed') && hasSelections && (!lease && !purchase ? decision.status === 'allowed'
     : checks.every((check, index) => check.status === 'allowed' || acquisitionMatches(check, index, request, acquisitions)));
   const checkCurrent = async () => {
     if (!lease && !purchase && kind !== 'baseline') return recheckAuthorization('production', [{ ...request, duration }], entities);
@@ -46,7 +47,12 @@ const useProductionAuthorization = ({ kind, crew, facility, origin, destination,
     return { status: 'allowed' };
   };
   const recheck = async () => {
-    const result = await checkCurrent();
+    let result = { status: 'allowed' };
+    for (const source of sources) {
+      result = await recheckAuthorization('can', [crew, source, Permission.IDS.REMOVE_PRODUCTS], [crew, source]);
+      if (result.status !== 'allowed') break;
+    }
+    if (result.status === 'allowed') result = await checkCurrent();
     if (result.status !== 'allowed') {
       reportFailure(createAlert, result, { message: 'productionChanged' });
       retryAuthorization();

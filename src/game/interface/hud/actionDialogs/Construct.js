@@ -1,3 +1,4 @@
+import useBuildingConstruction from '~/hooks/useBuildingConstruction';
 import { useCallback, useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { Building, Crewmate, Lot, Time } from '@influenceth/sdk';
@@ -60,6 +61,7 @@ const Construct = ({ asteroid, lot, constructionManager, stage, ...props }) => {
   const { currentConstructionAction, constructionStatus, startConstruction, finishConstruction, isAtRisk } = constructionManager;
   const { currentDeliveryActions } = useDeliveryManager({ destination: lot?.building });
 
+  const construction = useBuildingConstruction(lot?.building?.Building?.buildingType);
   const crew = useActionCrew(currentConstructionAction);
 
   const [crewTravelBonus, crewDistBonus, constructionBonus] = useMemo(() => {
@@ -85,11 +87,11 @@ const Construct = ({ asteroid, lot, constructionManager, stage, ...props }) => {
   const constructionTime = useMemo(() =>
     Time.toRealDurationCeil(
       lot?.building?.Building?.buildingType
-        ? Building.getConstructionTime(lot?.building?.Building?.buildingType, constructionBonus.totalBonus)
+        ? construction.constructionTime / constructionBonus.totalBonus
         : 0,
       crew?._timeAcceleration
     ),
-    [lot?.building?.Building?.buildingType, constructionBonus.totalBonus, crew?._timeAcceleration]
+    [construction, lot?.building?.Building?.buildingType, constructionBonus.totalBonus, crew?._timeAcceleration]
   );
 
   const [crewTimeRequirement, taskTimeRequirement] = useMemo(() => {
@@ -159,11 +161,11 @@ const Construct = ({ asteroid, lot, constructionManager, stage, ...props }) => {
   ), [crew, lot?.building?.Building?.buildingType]);
 
   const [buildingRequirements, requirementsMet, waitingOnTransfer] = useMemo(() => {
-    const reqs = getBuildingRequirements(lot?.building, constructionStatus === 'PLANNED' ? currentDeliveryActions : []);
+    const reqs = getBuildingRequirements(lot?.building, constructionStatus === 'PLANNED' ? currentDeliveryActions : [], construction);
     const met = hasBuildingEntitlement || !reqs.find((req) => req.inNeed > 0);
     const wait = !hasBuildingEntitlement && reqs.find((req) => req.inTransit > 0);
     return [reqs, constructionStatus === 'PLANNED' ? met : true, wait];
-  }, [lot?.building, constructionStatus, currentDeliveryActions, hasBuildingEntitlement]);
+  }, [construction, lot?.building, constructionStatus, currentDeliveryActions, hasBuildingEntitlement]);
 
   const displayedBuildingRequirements = useMemo(() => (
     hasBuildingEntitlement

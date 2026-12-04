@@ -1,3 +1,5 @@
+jest.mock('~/hooks/useBuildingModules', () => () => ({}), { virtual: true });
+jest.mock('~/lib/buildingCapabilities', () => ({ withBuildingCapabilities: entity => entity }), { virtual: true });
 import React, { useContext, useMemo } from 'react';
 import { act, render } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';

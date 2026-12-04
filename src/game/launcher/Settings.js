@@ -1,3 +1,4 @@
+import { appConfig } from '~/appConfig';
 import { getFallbackFeeTokens } from '~/lib/feePreferences';
 import { reportFailure } from '../../lib/errorReporting';
 import { isWalletRequestTimeout } from '../../lib/walletErrors';
@@ -374,6 +375,8 @@ const NotificationsPane = () => {
 };
 
 const GameplayPane = () => {
+  const dispatchToggleDevTools = useStore(s => s.dispatchToggleDevTools);
+  const dispatchLauncherPage = useStore(s => s.dispatchLauncherPage);
   const { accountAddress, prepareGameplaySession, shouldUseSessionKeys } = useSession();
   const gameplay = useStore(s => s.gameplay);
   const createAlert = useStore(s => s.dispatchAlertLogged);
@@ -400,6 +403,9 @@ const GameplayPane = () => {
     <StyledSettings>
       <Section>
         <h3>Gameplay</h3>
+        {appConfig.get('App.deployment') === 'prerelease' && appConfig.get('App.enableDevTools') && (
+          <Button onClick={() => { dispatchToggleDevTools(true); dispatchLauncherPage(null); }}>Open Test Tools</Button>
+        )}
         <div>
           <CheckboxRow>
             <label>Active Crew Indicators:</label>

@@ -1,3 +1,6 @@
+import useBlockTime from '~/hooks/useBlockTime';
+import WarningAlert from '~/components/WarningAlert';
+import { WarningIcon } from '~/components/Icons';
 import { errorMessages } from '../../../../lib/errorMessages';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -209,6 +212,7 @@ const CrewDraggable = ({
 const emptyRoster = [];
 
 const ManageCrew = ({ altCrews, crew, isForeignCrew, manager, stage, ...props }) => {
+  const blockTime = useBlockTime();
   const createAlert = useStore(s => s.dispatchAlertLogged);
 
   const { reorderRoster, swapCrewmates } = manager;
@@ -245,6 +249,8 @@ const ManageCrew = ({ altCrews, crew, isForeignCrew, manager, stage, ...props })
     return altCrews.find((c) => c.id === exchangeCrewId);
   }, [altCrews, exchangeCrewId])
 
+  const awaitingFood = !!exchangeCrew && [crew, exchangeCrew].some(entry => entry?.PendingFood?.effectiveAt > blockTime);
+
   useEffect(() => {
     if (!crew?._crewmates) return;
     const slots = [];
@@ -256,7 +262,7 @@ const ManageCrew = ({ altCrews, crew, isForeignCrew, manager, stage, ...props })
   }, [crew?._crewmates, exchangeCrew?._crewmates]);
 
   const onSaveChanges = useCallback(async () => {
-    if (!(crew?.id > 0 && orderedCrewmates.length > 0) || checkingExchange) return;
+    if (!(crew?.id > 0 && orderedCrewmates.length > 0) || checkingExchange || awaitingFood) return;
     const newRoster1 = orderedCrewmates.slice(0, 5).map((c) => c?.id).filter(Boolean);
     if (!exchangeCrew) return reorderRoster({ crewId: crew.id, newRoster: newRoster1 });
 
@@ -287,7 +293,7 @@ const ManageCrew = ({ altCrews, crew, isForeignCrew, manager, stage, ...props })
     } finally {
       setCheckingExchange(false);
     }
-  }, [crew, exchangeCrew, orderedCrewmates, reorderRoster, swapCrewmates, checkingExchange, createAlert]);
+  }, [crew, exchangeCrew, orderedCrewmates, reorderRoster, swapCrewmates, checkingExchange, createAlert, awaitingFood]);
 
   const onMouseDown = useCallback((index) => (e) => {
     e.preventDefault();
@@ -459,8 +465,10 @@ const ManageCrew = ({ altCrews, crew, isForeignCrew, manager, stage, ...props })
 
       </ActionDialogBody>
 
+      {awaitingFood && <WarningAlert severity="warning" role="alert"><div><WarningIcon /></div>
+        <div>Wait until food arrives before exchanging crewmates. You can still reorder a crew.</div></WarningAlert>}
       <ActionDialogFooter
-        disabled={nativeBool(isPristine || checkingExchange)}
+        disabled={nativeBool(isPristine || checkingExchange || awaitingFood)}
         goLabel={checkingExchange ? 'Checking Exchange...' : 'Save Changes'}
         onGo={onSaveChanges}
         stage={stage}

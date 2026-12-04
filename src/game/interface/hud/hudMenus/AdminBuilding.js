@@ -1,3 +1,4 @@
+import BuildingModules from './components/BuildingModules';
 import { Building, Entity } from '@influenceth/sdk';
 
 import useCrewContext from '~/hooks/useCrewContext';
@@ -22,6 +23,7 @@ const AdminBuilding = ({}) => {
     <>
       <Scrollable>
         <LotTitleArea lot={lot} />
+        {lot?.building && <BuildingModules building={lot.building} />}
 
         {authorization.status === 'denied' && (
           <SwitchToAdministratingCrew entity={lot?.building} />

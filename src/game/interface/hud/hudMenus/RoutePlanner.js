@@ -1,3 +1,4 @@
+import { getEffectiveLastFed } from '~/lib/inventoryLogistics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { Crew, Crewmate, Entity, Inventory, Ship, Time } from '@influenceth/sdk';
@@ -236,9 +237,9 @@ const RoutePlanner = () => {
   const crewFoodSupplies = useMemo(() => {
     if (!crew) return 100;
     const realTime = Time.fromOrbitADays(coarseTime, TIME_ACCELERATION).toDate().getTime() / 1000;
-    const lastFedAgo = Time.toGameDuration(realTime - (crew?.Crew?.lastFed || 0), parseInt(TIME_ACCELERATION));
+    const lastFedAgo = Time.toGameDuration(realTime - (getEffectiveLastFed(crew, crew?._now || Date.now() / 1000)), parseInt(TIME_ACCELERATION));
     return lastFedAgo > 0 ? Math.round(100 * Crew.getCurrentFoodRatio(lastFedAgo, crew._foodBonuses?.consumption)) : 100;
-  }, [coarseTime, crew?.Crew?.lastFed]);
+  }, [coarseTime, crew?.Crew?.lastFed, crew?.PendingFood]);
 
   const shipList = useMemo(() => {
     const escapeModule = crew?.Ship?.emergencyAt > 0 ? [ Object.assign({ _simulated: false }, crew ) ] : [];

@@ -1,3 +1,4 @@
+import { getEffectiveLastFed } from '~/lib/inventoryLogistics';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Asteroid, Crew, Crewmate, Lot, Permission, Product, Time } from '@influenceth/sdk';
 import styled from 'styled-components';
@@ -243,7 +244,7 @@ const FeedCrew = ({ asteroid, feedCrewManager, stage, ...props }) => {
 
   const foodStats = useMemo(() => {
     const maxFood = (crew?._crewmates?.length || 1) * Crew.CREWMATE_FOOD_PER_YEAR;
-    const timeSinceFed = Time.toGameDuration(blockTime - (crew?.Crew?.lastFed || 0), crew?._timeAcceleration);
+    const timeSinceFed = Time.toGameDuration(blockTime - (getEffectiveLastFed(crew, blockTime)), crew?._timeAcceleration);
     const currentFood = maxFood * Crew.getCurrentFoodRatio(timeSinceFed, crew._foodBonuses?.consumption);
 
     const addingFood = selectedItems[Product.IDS.FOOD] || 0;
@@ -273,7 +274,7 @@ const FeedCrew = ({ asteroid, feedCrewManager, stage, ...props }) => {
       timeUntilOutOfFood,
       crewConsumptionRate
     }
-  }, [crew?._crewmates, crew?.Crew?.lastFed, crew?._timeAcceleration, blockTime, selectedItems]);
+  }, [crew, blockTime, selectedItems]);
 
   // Select the full reload supplied by the starter pack, or the maximum available inventory food.
   useEffect(() => {

@@ -1,10 +1,15 @@
+import { getInventoryDisplayCapacity } from '~/lib/buildingCapabilities';
+import useInventoryV2 from '~/hooks/useInventoryV2';
+import { ACTIVE_DELIVERY_STATUSES, getCommittedCapacity } from '~/lib/inventoryLogistics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import styled, { css } from 'styled-components';
 import { usePopper } from 'react-popper';
-import { Delivery, Inventory, Permission, Product } from '@influenceth/sdk';
+import { Inventory, Permission, Product } from '@influenceth/sdk';
 
 import Dropdown from '~/components/Dropdown';
+import LiveTimer from '~/components/LiveTimer';
+import useBlockTime from '~/hooks/useBlockTime';
 import { CheckedIcon, DotsIcon, UncheckedIcon } from '~/components/Icons';
 import ResourceThumbnail, { ResourceProgress } from '~/components/ResourceThumbnail';
 import useActionButtons from '~/hooks/useActionButtons';
@@ -296,6 +301,8 @@ const LotInventory = () => {
 
   const entity = useMemo(() => ship || lot?.building, [lot, ship]);
 
+  const inventoryV2 = useInventoryV2();
+  const blockTime = useBlockTime();
   const { crew, crewCan } = useCrewContext();
 
   const inventories = useMemo(() => {
@@ -340,7 +347,7 @@ const LotInventory = () => {
 
   const { data: incomingDeliveries } = useDeliveries(
     entity && inventorySlot
-      ? { destination: entity, destinationSlot: inventorySlot, status: Delivery.STATUSES.SENT }
+      ? { destination: entity, destinationSlot: inventorySlot, status: ACTIVE_DELIVERY_STATUSES }
       : undefined
   );
 
@@ -382,19 +389,19 @@ const LotInventory = () => {
     }
 
     // TODO: use Inventory.getFilledCapacity() instead?
-    const inventoryConfig = Inventory.getType(inventory.inventoryType, crew?._inventoryBonuses) || {};
-    const inventoryCapacity = Inventory.getFilledCapacity(inventory.inventoryType, crew?._inventoryBonuses) || {};
+    const inventoryConfig = getInventoryDisplayCapacity(inventory, crew?._inventoryBonuses) || {};
+    const inventoryCapacity = inventoryConfig;
 
     const massConstraint = inventoryCapacity.filledMass || inventoryConfig.massConstraint;
     const volumeConstraint = inventoryCapacity.filledVolume || inventoryConfig.volumeConstraint;
 
     const mass = inventory?.mass || 0;
-    const reservedMass = inventory?.reservedMass || 0;
+    const reservedMass = getCommittedCapacity(inventory, inventoryV2).mass;
     const massUsage = mass / massConstraint;
     const massReservedUsage = reservedMass / massConstraint;
 
     const volume = inventory?.volume || 0;
-    const reservedVolume = inventory?.reservedVolume || 0;
+    const reservedVolume = getCommittedCapacity(inventory, inventoryV2).volume;
     const volumeUsage = volume / volumeConstraint;
     const volumeReservedUsage = reservedVolume / volumeConstraint;
 
@@ -412,7 +419,7 @@ const LotInventory = () => {
       pctVolume: volumeUsage,
       pctOrReservedVolume: volumeUsage + volumeReservedUsage,
     };
-  }, [crew?._inventoryBonuses, inventory]);
+  }, [crew?._inventoryBonuses, inventory, inventoryV2]);
 
   useCallback(() => {
     setDisplayVolumes((d) => !d);
@@ -549,10 +556,13 @@ const LotInventory = () => {
               <ProgressBar horizontal progress={pctVolume} secondaryProgress={pctOrReservedVolume} utilization={pctOrReservedVolume}/>
               <StorageLabelBottom>
                 <div><span>Stored:</span> {formatVolume(usedVolume)}</div>
-                <div><span>Available:</span> {formatVolume(maxVolume - usedOrReservedVolume)}</div>
+                <div><span>Available:</span> {formatVolume(Math.max(0, maxVolume - usedOrReservedVolume))}</div>
               </StorageLabelBottom>
+              {inventoryV2 && inventory?._logistics?.handlingReadyAt > blockTime && <StorageLabel>
+                <div>Handling: <LiveTimer target={inventory._logistics.handlingReadyAt} /></div>
+              </StorageLabel>}
               <ReservedLabelBottom>
-                <div><span>Reserved:</span> {formatVolume(reservedV)}</div>
+                <div><span>{inventoryV2 ? 'Committed:' : 'Reserved:'}</span> {formatVolume(reservedV)}</div>
                 <div><span>Capacity:</span> {formatVolume(maxVolume)}</div>
               </ReservedLabelBottom>
             </div>
@@ -566,10 +576,13 @@ const LotInventory = () => {
               <ProgressBar horizontal progress={pctMass} secondaryProgress={pctOrReservedMass} utilization={pctOrReservedMass}/>
               <StorageLabelBottom>
                 <div><span>Stored:</span> {formatMass(usedMass)}</div>
-                <div><span>Available:</span> {formatMass(maxMass - usedOrReservedMass)}</div>
+                <div><span>Available:</span> {formatMass(Math.max(0, maxMass - usedOrReservedMass))}</div>
               </StorageLabelBottom>
+              {inventoryV2 && inventory?._logistics?.handlingReadyAt > blockTime && <StorageLabel>
+                <div>Handling: <LiveTimer target={inventory._logistics.handlingReadyAt} /></div>
+              </StorageLabel>}
               <ReservedLabelBottom>
-                <div><span>Reserved:</span> {formatMass(reservedM)}</div>
+                <div><span>{inventoryV2 ? 'Committed:' : 'Reserved:'}</span> {formatMass(reservedM)}</div>
                 <div><span>Capacity:</span> {formatMass(maxMass)}</div>
               </ReservedLabelBottom>
             </div>

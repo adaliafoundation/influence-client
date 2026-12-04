@@ -6,6 +6,7 @@ import { CloseIcon, EmergencyModeEnterIcon, EmergencyModeExitIcon, WarningOutlin
 import useCrewContext from '~/hooks/useCrewContext';
 import useShip from '~/hooks/useShip';
 import { reactBool, formatFixed } from '~/lib/utils';
+import { hasOpenBuyOrders } from '~/lib/inventoryLogistics';
 
 import {
   ActionDialogFooter,
@@ -197,7 +198,7 @@ const EmergencyModeToggle = ({ asteroid, lot, manager, ship, stage, ...props }) 
       </ActionDialogBody>
 
       <ActionDialogFooter
-        disabled={!inEmergencyMode && shipPassengerCrews?.length > 0}
+        disabled={!inEmergencyMode && (shipPassengerCrews?.length > 0 || hasOpenBuyOrders(ship))}
         goLabel={inEmergencyMode ? 'Exit' : 'Enter'}
         onGo={onToggle}
         stage={stage}

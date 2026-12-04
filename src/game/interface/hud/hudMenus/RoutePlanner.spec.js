@@ -6,6 +6,9 @@ import useCrewContext from '~/hooks/useCrewContext';
 import useWalletShips from '~/hooks/useWalletShips';
 import Porkchop from '~/components/Porkchop';
 
+jest.mock('~/hooks/useInventoryV2', () => () => false, { virtual: true });
+jest.mock('~/lib/inventoryLogistics', () => ({ getEffectiveLastFed: crew => crew?.Crew?.lastFed || 0 }), { virtual: true });
+
 jest.mock('@influenceth/sdk', () => ({
   Crew: { getCurrentFoodRatio: () => 1, getTimeSinceFed: () => 0 },
   Crewmate: { ABILITY_IDS: { PROPELLANT_EXHAUST_VELOCITY: 1 } },

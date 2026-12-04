@@ -1,3 +1,4 @@
+import { getStationCapacity } from '~/lib/buildingCapabilities';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useHistory } from 'react-router-dom';
 import styled from 'styled-components';
@@ -128,7 +129,7 @@ const StationManifest = () => {
   }, [screenHeight]);
 
   const barColor = theme.colors.main;
-  const stationCapacity = Station.TYPES[station?.Station?.stationType]?.cap || 0;
+  const stationCapacity = getStationCapacity(station);
   return (
     <Wrapper>
       {!shipId && (

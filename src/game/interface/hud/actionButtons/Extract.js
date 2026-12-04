@@ -22,16 +22,15 @@ const isVisible = ({ building, crew }) => {
   return crew && building && building.Extractors?.length > 0;
 };
 
-// TODO: for multiple extractors, need one of these (and an extraction manager) per extractor
-const Extract = ({ onSetAction, asteroid, blockTime, crew, lot, preselect, simulation, simulationActions, _disabled }) => {
+const ExtractSlot = ({ extractor, onSetAction, asteroid, blockTime, crew, lot, preselect, simulation, simulationActions, _disabled }) => {
   const { crewAuthorization } = useCrewContext();
   const { accountCrewIds, crewCan } = useCrewContext();
-  const { currentExtraction, extractionStatus } = useExtractionManager(lot?.id);
+  const { currentExtraction, extractionStatus } = useExtractionManager(lot?.id, extractor.slot);
   const setCoachmarkRef = useCoachmarkRefSetter();
 
   const handleClick = useCallback(() => {
-    onSetAction('EXTRACT_RESOURCE', { preselect });
-  }, [onSetAction, preselect]);
+    onSetAction('EXTRACT_RESOURCE', { preselect, extractorSlot: extractor.slot });
+  }, [onSetAction, preselect, extractor.slot]);
 
   const prepaidLeaseConfig = useMemo(() => {
     return getProcessorLeaseConfig(lot?.building, Permission.IDS.EXTRACT_RESOURCES, crew, blockTime, crewAuthorization(Permission.IDS.EXTRACT_RESOURCES, lot?.building));
@@ -79,14 +78,14 @@ const Extract = ({ onSetAction, asteroid, blockTime, crew, lot, preselect, simul
   return (
     <ActionButton
       ref={setCoachmarkRef(COACHMARK_IDS.actionButtonExtract)}
-      label={`${labelDict[extractionStatus]}`}
+      label={`${labelDict[extractionStatus]}${lot.building.Extractors.length > 1 ? ` · Line ${extractor.slot}` : ''}`}
       labelAddendum={disabledReason}
       flags={{
         badge,
         disabled: disabledReason,
         attention: !disabledReason && attention,
         loading,
-        finishTime: lot?.building?.Extractors?.[0]?.finishTime
+        finishTime: extractor.finishTime
       }}
       icon={<ExtractionIcon />}
       onClick={handleClick}
@@ -95,6 +94,9 @@ const Extract = ({ onSetAction, asteroid, blockTime, crew, lot, preselect, simul
       badgeProps={{ isWide: true, overrideColor: '#a97c4f' }} />
   );
 };
+
+const Extract = props => (props.lot?.building?.Extractors || []).map(extractor =>
+  <ExtractSlot key={extractor.slot} {...props} extractor={extractor} />);
 
 const actionDefinition = { Component: Extract, isVisible };
 
