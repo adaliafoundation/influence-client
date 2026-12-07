@@ -2494,6 +2494,9 @@ export const hydrateActivities = async (newActivities, queryClient) => {
 for (const name of ['ProspectingCampaignStarted', 'ProspectingSampleCommitted', 'ProspectingCampaignFinalized', 'ProspectingCampaignAbandoned']) {
   activities[name] = {
     requiresCrewTime: name === 'ProspectingSampleCommitted',
+    ...(name === 'ProspectingSampleCommitted' ? {
+      getBusyItem: () => ({ icon: <NewCoreSampleIcon />, label: 'Prospecting Sample' })
+    } : {}),
     getInvalidations: ({ event: { returnValues } }) => [returnValues.origin, returnValues.lot,
       returnValues.deposit, returnValues.callerCrew].filter(Boolean).concat([['actionItems'], ['starterMissions'], ['prospectingHistory']]),
     getPrepopEntities: () => ({})

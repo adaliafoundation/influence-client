@@ -159,6 +159,8 @@ const DataTableCell = styled.td`
   }
 `;
 const CellInner = styled.div`
+  min-width: 0;
+  max-width: 100%;
   ${p => p.wrap && `white-space: normal !important;`}
 `;
 

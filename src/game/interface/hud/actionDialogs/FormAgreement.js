@@ -177,14 +177,14 @@ const FormAgreement = ({ agreementManager, entity, isExtension, isTermination, p
     [asteroid, blockTime, entity, isLotLease]
   );
   const isExpiredLeaseRenewal = useMemo(() => (
-    isLotLease &&
+    isLotLease && props.leaseChoice !== 'new' &&
     currentPolicy?.policyType === Permission.POLICY_IDS.PREPAID &&
     canRestoreExpiredLotLease({
       crewId: crew?.id,
       lot: entity,
       expiredAgreement: auctionStatus?.expiredAgreement
     })
-  ), [crew?.id, auctionStatus?.expiredAgreement, currentPolicy?.policyType, entity, isLotLease]);
+  ), [crew?.id, auctionStatus?.expiredAgreement, currentPolicy?.policyType, entity, isLotLease, props.leaseChoice]);
   const lotLeaseCreationBlocked = isLotLease && !isExtension && !isTermination && !isExpiredLeaseRenewal
     && getLotLeaseEligibility({ asteroid, lot: entity, crew, policyType: currentPolicy?.policyType, authorize }).status !== 'allowed';
   const isAuctionPurchase = useMemo(() => (
@@ -242,6 +242,7 @@ const FormAgreement = ({ agreementManager, entity, isExtension, isTermination, p
   const [initialPeriod, setInitialPeriod] = useState(
     (pendingChange?.vars?.term || pendingChange?.vars?.added_term)
       ? secondsToDays(pendingChange.vars.term || pendingChange.vars.added_term)
+      : props.leaseTerm ? secondsToDays(props.leaseTerm)
       : (isLeaseExtension ? Math.min(maxTermFloored, 30) : (currentPolicy?.policyDetails?.initialTerm || 0))
   );
   const displayedInitialPeriod = starterLotLeaseCandidate ? 30 : initialPeriod;

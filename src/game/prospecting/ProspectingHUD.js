@@ -233,8 +233,8 @@ export default function ProspectingHUD() {
           </ResourceHeader>
           {chain.enabled && <PendingLegacySamples lotId={lotId} />}
           <SampleBudget used={p.history.length} />
-          <Note role="status">{p.busy ? 'Saving private campaign…'
-            : p.storageStatus === 'ready' ? storage.backupLabel
+          <Note role="status">{p.storageStatus === 'ready' ? storage.backupLabel
+            : p.storageStatus === 'loading' ? 'Loading private campaign…'
               : training ? 'Preparing training campaign…' : 'Private campaign locked'}</Note>
           {storage.backupError && <Note role="status">Backup pending: {storage.backupError}</Note>}
           {chain.enabled && <>
@@ -364,8 +364,8 @@ export default function ProspectingHUD() {
             ? chain.campaign && !chain.campaign.closed && <Button size="small" disabled={p.busy || proving.busy || p.chainOperation?.stage === 'submitted' || p.storageStatus !== 'ready'} onClick={chain.abandon}>Abandon campaign</Button>
             : <Button size="small" disabled={p.busy || proving.busy || p.storageStatus !== 'ready'} onClick={p.reset}>New campaign</Button>}</Actions>
           <Note>{training ? 'Training simulation' : 'Encrypted private observations'}</Note>
-          {selectSupply && <InventorySelectionDialog asteroidId={p.asteroidId} isSourcing
-            otherEntity={{ label: Entity.IDS.LOT, id: Lot.toId(p.asteroidId, p.originIndex) }}
+          {selectSupply && eligibility.origin && <InventorySelectionDialog asteroidId={p.asteroidId} isSourcing
+            otherEntity={eligibility.origin}
             itemIds={[Product.IDS.CORE_DRILL]} requirePresenceOfItemIds
             open={selectSupply} onClose={() => setSelectSupply(false)} onSelected={setSupply} />}
     </Panel>

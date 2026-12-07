@@ -84,6 +84,7 @@ const buttonOrder = [
 
   // core sample
   'CoreSample',
+  'OngoingProspecting',
 
   // emode
   'EmergencyModeToggle',

@@ -43,6 +43,7 @@ beforeEach(() => {
 afterEach(() => useProspecting.getState().detachStorage());
 
 it('continues encrypted local saving while the retention peer is offline', async () => {
+  mockRepository.pendingEnvelope.mockResolvedValue({ revision: 1 });
   mockTransport.get.mockRejectedValue(new Error('peer offline'));
   mockRepository.replicate.mockRejectedValue(new Error('peer offline'));
   const { result } = renderHook(() => useCampaignStorage());
@@ -90,4 +91,34 @@ it('saves training campaigns without keys or private-data network calls', async 
   renderHook(() => useCampaignStorage());
   await waitFor(() => expect(useProspecting.getState().storageStatus).toBe('ready'));
   expect(useProspecting.getState().context).toBe(context);
+});
+
+
+it('keeps the settled backup status during an idle periodic check', async () => {
+  jest.useFakeTimers();
+  const { result, unmount } = renderHook(() => useCampaignStorage());
+  await waitFor(() => expect(result.current.backupLabel).toContain('backed up'));
+  const labels = [];
+  let finishCheck;
+  mockRepository.pendingEnvelope.mockImplementationOnce(() => new Promise(resolve => { finishCheck = resolve; }));
+  try {
+    await act(async () => { jest.advanceTimersByTime(15000); });
+    labels.push(result.current.backupLabel);
+    expect(finishCheck).toBeDefined();
+    await act(async () => { finishCheck(null); });
+    labels.push(result.current.backupLabel);
+    expect(labels.every(label => label.includes('backed up'))).toBe(true);
+    expect(mockRepository.replicate).not.toHaveBeenCalled();
+  } finally { unmount(); jest.useRealTimers(); }
+});
+
+it('reports pending while a new encrypted save uploads', async () => {
+  mockRepository.pendingEnvelope.mockResolvedValueOnce({ revision: 1 }).mockResolvedValue(null);
+  let finishUpload;
+  mockRepository.replicate.mockImplementation(() => new Promise(resolve => { finishUpload = resolve; }));
+  const { result } = renderHook(() => useCampaignStorage());
+  await waitFor(() => expect(mockRepository.replicate).toHaveBeenCalled());
+  expect(result.current.backupLabel).toContain('pending');
+  await act(async () => { finishUpload(); });
+  await waitFor(() => expect(result.current.backupLabel).toContain('backed up'));
 });

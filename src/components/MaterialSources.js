@@ -1,16 +1,12 @@
 import styled from 'styled-components';
 import AssetBlock from './AssetBlock';
 import { CloseIcon } from './Icons';
-import { useBuildingModuleStates } from '~/hooks/useBuildingModules';
-import { withBuildingCapabilities } from '~/lib/buildingCapabilities';
 import { useState } from 'react';
-import { useQueries } from '@tanstack/react-query';
-import { Product, SourceAllocation } from '@influenceth/sdk';
+import useMaterialSources from '~/hooks/useMaterialSources';
+import { Product } from '@influenceth/sdk';
 import Button from './ButtonAlt';
 import EntityName from './EntityName';
 import WarningAlert from './WarningAlert';
-import { entityQueryOptions } from '~/hooks/useEntity';
-import { allocateSupplies } from '~/lib/processSources';
 import { InventorySelectionDialog, formatResourceAmount } from '~/game/interface/hud/actionDialogs/components';
 
 const Sources = styled.div`
@@ -34,30 +30,11 @@ const SourceContents = styled.div`
   line-height: 1.5;
 `;
 
-export const useMaterialSources = (requirements, selections) => {
-  const queries = useQueries({ queries: selections.map(entityQueryOptions) });
-  const moduleQueries = useBuildingModuleStates(queries.map(query => query.data));
-  const loading = queries.some(query => query.isPending) || moduleQueries.some(query => query.modulesEnabled && !query.data && !query.error);
-  const error = queries.find(query => query.error)?.error || moduleQueries.find(query => query.error)?.error;
-  const entities = queries.map((query, index) => withBuildingCapabilities(query.data, moduleQueries[index].data));
-  const inventories = selections.map((selection, index) => ({
-    inventory: { label: selection.label, id: selection.id }, slot: selection.slot,
-    contents: entities[index]?.Inventories?.find(inventory => inventory.slot === selection.slot)?.contents || []
-  }));
-  const allocation = allocateSupplies(requirements, inventories);
-  const activeEntities = entities.filter((entity, index) => entity && allocation.sources.some(source =>
-    source.inventory.label === selections[index].label && source.inventory.id === selections[index].id && source.slot === selections[index].slot));
-  return { ...allocation, loading, error, entities, activeEntities,
-    ready: !loading && !error && requirements.length > 0 && allocation.missing.length === 0 };
-};
+export { default as useMaterialSources } from '~/hooks/useMaterialSources';
 
-export default function MaterialSources({ asteroidId, building, requirements, selections, onChange, disabled, allocations }) {
+export default function MaterialSources({ asteroidId, building, requirements, selections, onChange, disabled, allocations, addButtonLabel = 'Add Inventory', showMissing = true, children }) {
   const [open, setOpen] = useState(false);
   const supply = useMaterialSources(requirements, selections);
-  const add = selection => {
-    if (!selection || selections.some(item => item.label === selection.label && item.id === selection.id && item.slot === selection.slot)) return;
-    onChange([...selections, selection]);
-  };
   return <Sources>
     {selections.map((selection, index) => <AssetBlock key={`${selection.label}:${selection.id}:${selection.slot}`}>
       <SourceHeader>
@@ -68,11 +45,12 @@ export default function MaterialSources({ asteroidId, building, requirements, se
       <SourceContents>{(allocations || supply.sources).find(source => source.inventory.label === selection.label && source.inventory.id === selection.id && source.slot === selection.slot)
         ?.items.map(item => <div key={item.product}>{formatResourceAmount(item.amount, item.product)} {Product.TYPES[item.product].name}</div>)}</SourceContents>
     </AssetBlock>)}
-    <Button disabled={disabled || selections.length >= SourceAllocation.MAX_SOURCES} onClick={() => setOpen(true)}>Add Inventory</Button>
+    <Button disabled={disabled} onClick={() => setOpen(true)}>{addButtonLabel}</Button>
+    {children}
     {supply.loading ? <p>Checking supplies…</p> : supply.error ? <WarningAlert><div>Unable to check supplies.</div></WarningAlert>
-      : !disabled && supply.missing.length > 0 && <p>Still needed: {supply.missing.map(item => `${formatResourceAmount(item.amount, item.product)} ${Product.TYPES[item.product].name}`).join(', ')}</p>}
+      : showMissing && !disabled && supply.missing.length > 0 && <p>Still needed: {supply.missing.map(item => `${formatResourceAmount(item.amount, item.product)} ${Product.TYPES[item.product].name}`).join(', ')}</p>}
     <InventorySelectionDialog asteroidId={asteroidId} otherEntity={building} allowOtherEntity excludeSites isSourcing
-      itemIds={requirements.map(item => item.product)} requirePresenceOfItemIds
-      excludedInventories={selections} open={open} onClose={() => setOpen(false)} onSelected={add} />
+      requirements={requirements} initialSelections={selections}
+      open={open} onClose={() => setOpen(false)} onSelected={onChange} />
   </Sources>;
 }

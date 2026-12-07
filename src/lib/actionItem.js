@@ -468,6 +468,18 @@ const formatAsTx = (item) => {
       break;
     }
 
+    case 'ProspectingStart': {
+      formatted.icon = <NewCoreSampleIcon />;
+      formatted.label = `Start ${Product.TYPES[item.vars.resource].name} Prospecting`;
+      formatted.asteroidId = Lot.toPosition(item.vars.origin.id).asteroidId;
+      formatted.lotId = item.vars.origin.id;
+      formatted.resourceId = item.vars.resource;
+      formatted.onClick = ({ openDialog }) => {
+        openDialog('NEW_CORE_SAMPLE', { preselect: { resourceId: item.vars.resource } });
+      };
+      break;
+    }
+
     case 'SampleDepositStart': {
       formatted.icon = <NewCoreSampleIcon />;
       formatted.label = `${Product.TYPES[item.vars.resource]?.name || 'Core'} Sample`;

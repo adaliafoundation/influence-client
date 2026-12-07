@@ -113,3 +113,23 @@ export const toSway = (amount) => {
 export const getEntityCrew = (id) => (
   id ? { id, label: Entity.IDS.CREW } : null
 );
+
+export const getPreferredLotLease = ({ asteroid, lot, crew, policy, blockTime, authorize }) => {
+  const auction = getLotLeaseAuctionStatus({ asteroid, lot, blockTime });
+  const canRestore = policy?.policyType === Permission.POLICY_IDS.PREPAID
+    && canRestoreExpiredLotLease({ crewId: crew?.id, lot, expiredAgreement: auction.expiredAgreement });
+  const canLease = [Permission.POLICY_IDS.PREPAID, Permission.POLICY_IDS.CONTRACT].includes(policy?.policyType)
+    && getLotLeaseEligibility({ asteroid, lot, crew, policyType: policy.policyType, authorize }).status === 'allowed'
+    && (!auction.isAuctionRequired || auction.isAuctionAvailable);
+  // Compare equal durations and include the full up-front auction payment.
+  const term = Math.max(30 * 86400, Math.round(Number(policy?.policyDetails?.initialTerm || 0) * 86400));
+  const restoreCost = canRestore ? getLotLeasePayment({
+    agreement: auction.expiredAgreement, isExtension: true, term, now: blockTime
+  }) : null;
+  const newCost = canLease && policy.policyType === Permission.POLICY_IDS.PREPAID
+    ? getLotLeasePayment({ rate: Math.floor(Number(policy.policyDetails?.rate || 0) * TOKEN_SCALE[TOKEN.SWAY]), term })
+      + (auction.isAuctionRequired ? safeBigInt(auction.auctionPrice) : 0n)
+    : null;
+  return { action: canRestore && (newCost === null || restoreCost <= newCost) ? 'restore' : canLease ? 'new' : null,
+    term, restoreCost, newCost, auction };
+};

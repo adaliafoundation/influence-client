@@ -16,6 +16,12 @@ export function lockProspectingCamera(controls, terrain, origin) {
     rotateSpeed: controls.rotateSpeed,
     zoomSpeed: controls.zoomSpeed
   };
+  // Restore in the terrain frame so the return view follows asteroid rotation.
+  terrain.updateWorldMatrix(true, false);
+  const inverseTerrain = terrain.matrixWorld.clone().invert();
+  saved.target.applyMatrix4(inverseTerrain);
+  saved.position.applyMatrix4(inverseTerrain);
+  saved.up.transformDirection(inverseTerrain);
   const anchor = new Vector3();
   const previous = new Vector3();
   const previousRotation = new Quaternion();
@@ -92,9 +98,10 @@ export function lockProspectingCamera(controls, terrain, origin) {
     },
     restore() {
       controls.prospectingAnchor = false;
-      controls.target.copy(saved.target);
-      camera.position.copy(saved.position);
-      camera.up.copy(saved.up);
+      terrain.updateWorldMatrix(true, false);
+      controls.target.copy(saved.target).applyMatrix4(terrain.matrixWorld);
+      camera.position.copy(saved.position).applyMatrix4(terrain.matrixWorld);
+      camera.up.copy(saved.up).transformDirection(terrain.matrixWorld);
       camera.near = saved.near;
       camera.updateProjectionMatrix();
       for (const key of [

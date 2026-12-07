@@ -169,3 +169,66 @@ describe('lot lease eligibility', () => {
     expect(getLotLeaseEligibility({ ...args, crew: asteroidCrew, policyType: Permission.POLICY_IDS.PREPAID }).status).toBe('denied');
   });
 });
+
+describe('preferred lot lease', () => {
+  const { getPreferredLotLease } = require('./leaseUtils');
+  const crew = { label: Entity.IDS.CREW, id: 7 };
+  const args = () => ({
+    crew, blockTime,
+    asteroid: { Control: { controller: { label: Entity.IDS.CREW, id: 9 } },
+      PrepaidAgreementAuctionSet: { mode: Permission.AUCTION_MODES.AUTO, gracePeriod: 0 } },
+    lot: { label: Entity.IDS.LOT, id: 1, UseLot: { tenant: crew },
+      PrepaidAgreements: [{ ...agreement, permitted: crew, rate: 2000000 }],
+      building: { Building: { status: Building.CONSTRUCTION_STATUSES.OPERATIONAL }, Control: { controller: crew } } },
+    policy: { policyType: Permission.POLICY_IDS.PREPAID, policyDetails: { rate: 1, initialTerm: 1 } },
+    authorize: () => ({ status: 'denied' })
+  });
+  test('prefers a cheaper new lease over restoring the historical rate', () => {
+    const result = getPreferredLotLease(args());
+    expect(result.action).toBe('new');
+    expect(result.term).toBe(30 * 86400);
+    expect(result.newCost).toBeLessThan(result.restoreCost);
+  });
+  test('retains restoration when a new lease is more expensive or tied', () => {
+    const input = args();
+    input.policy.policyDetails.rate = 3;
+    expect(getPreferredLotLease(input).action).toBe('restore');
+    input.policy.policyDetails.rate = 2;
+    expect(getPreferredLotLease(input).action).toBe('restore');
+  });
+  test('keeps restoration available when new-lease eligibility is denied or unresolved', () => {
+    for (const status of ['allowed', 'unresolved']) {
+      const input = args(); input.authorize = () => ({ status });
+      expect(getPreferredLotLease(input).action).toBe('restore');
+    }
+  });
+  test('does not recommend a cheaper new lease blocked by a manual auction', () => {
+    const input = args();
+    input.asteroid.PrepaidAgreementAuctionSet.mode = Permission.AUCTION_MODES.MANUAL;
+    expect(getPreferredLotLease(input).action).toBe('restore');
+  });
+  test('compares both options for a longer minimum new-lease term', () => {
+    const input = args(); input.policy.policyDetails.initialTerm = 60;
+    const result = getPreferredLotLease(input);
+    expect(result.term).toBe(60 * 86400);
+    expect(result.newCost).toBeLessThan(result.restoreCost);
+  });
+});
+
+test('auction payment can make restoration cheaper despite a lower new-lease rate', () => {
+  const { getPreferredLotLease } = require('./leaseUtils');
+  const crew = { label: Entity.IDS.CREW, id: 7 };
+  const input = {
+    crew, blockTime, authorize: () => ({ status: 'denied' }),
+    asteroid: { Control: { controller: { id: 9 } }, PrepaidAgreementAuctionSet: { mode: Permission.AUCTION_MODES.MANUAL, gracePeriod: 0 } },
+    lot: { label: Entity.IDS.LOT, id: 1, UseLot: { tenant: crew },
+      PrepaidAgreements: [{ ...agreement, permitted: crew, rate: 2000000 }],
+      PrepaidAgreementAuction: { status: 1, startTime: blockTime },
+      building: { Building: { status: Building.CONSTRUCTION_STATUSES.OPERATIONAL }, Control: { controller: crew } } },
+    policy: { policyType: Permission.POLICY_IDS.PREPAID, policyDetails: { rate: 1, initialTerm: 1 } }
+  };
+  const result = getPreferredLotLease(input);
+  expect(result.auction.isAuctionAvailable).toBe(true);
+  expect(result.newCost).toBeGreaterThan(result.restoreCost);
+  expect(result.action).toBe('restore');
+});
