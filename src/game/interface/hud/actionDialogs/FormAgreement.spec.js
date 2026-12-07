@@ -101,3 +101,16 @@ test.each(['allowed', 'unresolved'])('restoring an existing lease ignores new-le
   expect(manager.extendAgreement).toHaveBeenCalled();
   expect(manager.enterAgreement).not.toHaveBeenCalled();
 });
+
+test('an explicitly selected new lease uses the new agreement path instead of restoring', () => {
+  require('~/hooks/useAsteroid').mockReturnValue({ data: {
+    Control: { controller: { id: 9 } }, PrepaidAgreementAuctionSet: { mode: Permission.AUCTION_MODES.AUTO, gracePeriod: 0 }
+  } });
+  render(<FormAgreement entity={lot} permission={Permission.IDS.USE_LOT} leaseChoice="new" leaseTerm={30 * 86400} />);
+  const button = screen.getByRole('button');
+  expect(button).toBeEnabled();
+  expect(button).not.toHaveTextContent('Restore');
+  fireEvent.click(button);
+  expect(manager.enterAgreement).toHaveBeenCalledWith(expect.objectContaining({ term: 30 * 86400 }));
+  expect(manager.extendAgreement).not.toHaveBeenCalled();
+});

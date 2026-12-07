@@ -229,6 +229,8 @@ export const ActionDialogInner = ({ actionImage, children, isLoading, stage, sho
   );
 };
 
+export const ActionDialogShell = ({ children }) => <Backdrop><ModalCushion>{children}</ModalCushion></Backdrop>;
+
 const ActionDialogContent = ({ type, params }) => {
   const setAction = useStore(s => s.dispatchActionDialog);
 
@@ -250,8 +252,7 @@ const ActionDialogContent = ({ type, params }) => {
   }, [setAction]);
 
   return (
-    <Backdrop>
-      <ModalCushion>
+    <ActionDialogShell>
         {type === 'ASSEMBLE_SHIP' && <AssembleShip {...allProps} />}
         {type === 'CLAIM_ARRIVAL_REWARD' && <ClaimArrivalReward {...allProps} />}
         {type === 'CLAIM_PREPARE_REWARD' && <ClaimPrepareReward {...allProps} />}
@@ -291,8 +292,7 @@ const ActionDialogContent = ({ type, params }) => {
         {type === 'SURFACE_TRANSFER' && <SurfaceTransfer {...allProps} />}
         {type === 'TRANSFER_AGREEMENT' && <TransferAgreement {...allProps} />}
         {type === 'TRANSFER_TO_SITE' && <TransferToSite {...allProps} />}
-      </ModalCushion>
-    </Backdrop>
+    </ActionDialogShell>
   );
 }
 

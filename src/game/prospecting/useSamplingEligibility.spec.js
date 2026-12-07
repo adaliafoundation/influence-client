@@ -105,3 +105,12 @@ it('respects another active tenant even when the selected crew controls the aste
   await expect(result.current.recheck()).resolves.toContain('starting lot');
   expect(api.getEntities).not.toHaveBeenCalled();
 });
+
+it('provides the hydrated campaign origin for drill-inventory distance calculations', () => {
+  mockOrigin.Location = { locations: [
+    { label: Entity.IDS.LOT, id: mockOrigin.id }, { label: Entity.IDS.ASTEROID, id: 1 }
+  ] };
+  const { result } = renderHook(() => useSamplingEligibility(input));
+  expect(result.current.origin).toBe(mockOrigin);
+  expect(Lot.toIndex(result.current.origin.Location.locations[0].id)).toBe(input.originIndex);
+});

@@ -18,6 +18,11 @@ test('anchors to the terrain lot, follows its motion, and restores the original 
     zoomSpeed: 1.2
   };
   const originalPosition = camera.position.clone();
+  terrain.updateWorldMatrix(true, false);
+  const originalFrame = terrain.matrixWorld.clone().invert();
+  const savedLocalPosition = camera.position.clone().applyMatrix4(originalFrame);
+  const savedLocalTarget = controls.target.clone().applyMatrix4(originalFrame);
+  const savedLocalUp = camera.up.clone().transformDirection(originalFrame);
   const originalNear = camera.near;
   const lock = lockProspectingCamera(
     controls,
@@ -54,8 +59,9 @@ test('anchors to the terrain lot, follows its motion, and restores the original 
   expect(constrainedEye.normalize().dot(normal)).toBeCloseTo(0.5);
 
   lock.restore();
-  expect(controls.target.toArray()).toEqual([0, 0, 0]);
-  expect(camera.position.equals(originalPosition)).toBe(true);
+  expect(controls.target.distanceTo(savedLocalTarget.applyMatrix4(terrain.matrixWorld))).toBeLessThan(1e-9);
+  expect(camera.position.distanceTo(savedLocalPosition.applyMatrix4(terrain.matrixWorld))).toBeLessThan(1e-9);
+  expect(camera.up.distanceTo(savedLocalUp.transformDirection(terrain.matrixWorld))).toBeLessThan(1e-9);
   expect(camera.near).toBe(originalNear);
   expect(controls.noPan).toBe(false);
   expect(controls.minDistance).toBe(5000);
@@ -97,7 +103,7 @@ test('bounds panning without changing zoom, follows terrain rotation, and restor
   expect(controls.target.distanceTo(targetBeforeRotation.applyAxisAngle(new Vector3(0, 1, 0), 0.2))).toBeLessThan(1e-9);
   lock.restore();
   expect(controls.target.toArray()).toEqual([0, 0, 0]);
-  expect(camera.position.toArray()).toEqual([0, 0, 6000]);
+  expect(camera.position.distanceTo(new Vector3(0, 0, 6000).applyAxisAngle(new Vector3(0, 1, 0), 0.2))).toBeLessThan(1e-9);
   expect(controls.noPan).toBe(true);
   expect(controls.panSpeed).toBe(0.3);
   expect(controls.panTarget).toBe(false);

@@ -339,7 +339,7 @@ const ShoppingList = ({ asteroid, destination, destinationSlot, stage, ...props 
 
   const { currentDeliveryActions } = useDeliveryManager({ destination, destinationSlot });
 
-  const [processId, setProcessId] = useState();
+  const [processId, setProcessId] = useState(props.preselect?.processId);
   const [processSelectorOpen, setProcessSelectorOpen] = useState(false);
   const recipe = useMemo(() => Process.TYPES[processId], [processId]);
   const [recipeTally, setRecipeTally] = useState(1);

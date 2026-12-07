@@ -67,13 +67,20 @@ export default function useCampaignStorage({ mode = 'local-simulation', campaign
     const localLoad = repository.load;
     const peers = peerAddresses();
     let cancelled = false, transport, flushing = false, observedRevision = -1;
-    const updateBackup = (phase, detail = '') => { if (!cancelled) setBackup({ phase, error: detail }); };
+    const updateBackup = (phase, detail = '') => {
+      if (!cancelled) setBackup(previous => previous.phase === phase && previous.error === detail
+        ? previous : { phase, error: detail });
+    };
     async function flush() {
       const current = useProspecting.getState();
       if (cancelled || !transport || flushing || current.storage?.repository !== repository || current.storageStatus !== 'ready') return;
       flushing = true;
       let more = false;
       try {
+        if (!await repository.pendingEnvelope()) {
+          updateBackup('synced');
+          return;
+        }
         updateBackup('pending');
         await repository.replicate(transport);
         more = !!await repository.pendingEnvelope();

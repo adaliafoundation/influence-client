@@ -1,15 +1,16 @@
 import { useCallback, useMemo } from 'react';
-import { Permission } from '@influenceth/sdk';
+import { Entity, Permission } from '@influenceth/sdk';
 
 import { FormAgreementIcon, FormLotAgreementIcon } from '~/components/Icons';
 import useAgreementManager from '~/hooks/actionManagers/useAgreementManager';
 import useStore from '~/hooks/useStore';
 import ActionButton from './ActionButton';
+import FormLotLeaseAgreement from './FormLotLeaseAgreement';
 import useSimulationEnabled from '~/hooks/useSimulationEnabled';
 
 const isVisible = () => false;
 
-const FormAgreement = ({ entity, permission, _disabled }) => {
+const RegularFormAgreement = ({ entity, permission, _disabled }) => {
   const { pendingChange } = useAgreementManager(entity, permission);
   const simulationEnabled = useSimulationEnabled();
   
@@ -38,6 +39,10 @@ const FormAgreement = ({ entity, permission, _disabled }) => {
       onClick={handleClick} />
   );
 };
+
+const FormAgreement = props => props.entity?.label === Entity.IDS.LOT && props.permission === Permission.IDS.USE_LOT
+  ? <FormLotLeaseAgreement.Component lot={props.entity} _disabled={props._disabled} />
+  : <RegularFormAgreement {...props} />;
 
 const actionDefinition = { Component: FormAgreement, isVisible };
 

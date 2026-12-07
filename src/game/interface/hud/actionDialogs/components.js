@@ -24,6 +24,7 @@ import {
   Product,
   Ship,
   Station,
+  SourceAllocation,
   Time
 } from '@influenceth/sdk';
 import numeral from 'numeral';
@@ -66,6 +67,9 @@ import AssetBlock, { assetBlockCornerSize } from '~/components/AssetBlock';
 import LiveReadyStatus from '~/components/LiveReadyStatus';
 import EntityName from '~/components/EntityName';
 import DataTableComponent from '~/components/DataTable';
+import HorizontalGallery from '~/components/HorizontalGallery';
+import useMaterialSources from '~/hooks/useMaterialSources';
+import { allocateSupplies } from '~/lib/processSources';
 import Autocomplete, { StaticAutocomplete } from '~/components/Autocomplete';
 import useScreenSize from '~/hooks/useScreenSize';
 import useStore from '~/hooks/useStore';
@@ -917,6 +921,14 @@ const SelectionButtons = styled.div`
       margin-left: 0;
     }
   }
+  @media (max-width: ${p => p.theme.breakpoints.mobile}px) {
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 0;
+    & > div { flex-basis: 100%; }
+    & > button { flex: 1; min-width: 0; margin-left: 0; }
+  }
 `;
 
 const selectionDialogCornerSize = 20;
@@ -962,10 +974,10 @@ export const MultiSourceWrapper = styled(AssetBlock)`
   justify-content: space-evenly;
   padding: 0 10px;
   width: 50%;
-  & > button {
+  & > button, & > div > button {
     width: 100%;
   }
-  & > button > div {
+  & > button > div, & > div > button > div {
     & > svg {
       font-size: 32px;
     }
@@ -1400,7 +1412,12 @@ export const MarketplaceAlert = styled.div`
   }
 `;
 
-export const SelectionDialog = ({ children, isCompletable, open, onClose, onComplete, style = {}, title }) => {
+const SelectionSummary = styled.div`
+  color: #999;
+  flex: 1;
+  font-size: 13px;
+`;
+export const SelectionDialog = ({ children, isCompletable, open, onClose, onComplete, style = {}, title, completeLabel = 'Done', selectionSummary }) => {
   if (!open) return null;
   return createPortal(
     <Dialog opaque dialogCss={dialogCss} dialogStyle={style}>
@@ -1415,8 +1432,9 @@ export const SelectionDialog = ({ children, isCompletable, open, onClose, onComp
         <div>{children}</div>
       </SelectionBody>
       <SelectionButtons style={{ position: 'relative' }}>
+        {selectionSummary && <SelectionSummary aria-live="polite">{selectionSummary}</SelectionSummary>}
         <Button onClick={onClose}>Cancel</Button>
-        <Button disabled={!isCompletable} onClick={onComplete}>Done</Button>
+        <Button disabled={!isCompletable} onClick={onComplete}>{completeLabel}</Button>
       </SelectionButtons>
       <ClipCorner color={borderColor} dimension={selectionDialogCornerSize} />
     </Dialog>,
@@ -2336,6 +2354,11 @@ const FilterRow = styled.div`
   & > *:not(:first-child) {
     margin-left: 15px;
   }
+  ${p => p.$wrap && `
+    flex-wrap: wrap;
+    gap: 12px;
+    & > *:not(:first-child) { margin-left: 0; }
+  `}
 `;
 const FilterRowLabel = styled.label`
   align-items: center;
@@ -2354,7 +2377,7 @@ const FilterRowLabel = styled.label`
 `;
 const ItemFilterRow = styled.div`
   &:before {
-    content: "Available Inventories with: ";
+    content: ${p => p.$remaining ? 'none' : '\"Available Inventories with: \"'};
     opacity: 0.5;
   }
   align-items: center;
@@ -2418,6 +2441,62 @@ const FilterWrapper = ({ children, isLimited }) => {
   return <>{children}</>;
 }
 
+const InventoryRequirements = styled.div`
+  display: grid;
+  gap: 8px 16px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 16px;
+  @media (max-width: ${p => p.theme.breakpoints.mobile}px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+`;
+const InventoryRequirement = styled.div`
+  height: 40px;
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  & > div:first-child { flex-shrink: 0; }
+  & > div:last-child { min-width: 0; }
+  label {
+    display: block;
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  span {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: ${p => p.$covered ? p.theme.colors.main : p.theme.colors.lightOrange};
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  small { color: #999; }
+`;
+const InventoryName = styled.div`
+  min-width: 0;
+  width: 100%;
+  & > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { color: #777; font-size: 11px; }
+`;
+const InventoryContribution = styled.div`
+  align-items: center;
+  display: flex;
+  gap: 4px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+`;
+const MultiInventoryTableWrapper = styled(InvSelectionTableWrapper)`
+  & > table { table-layout: fixed; }
+  td > div, th > div { padding: 0 8px; min-width: 0; }
+  th:last-child > div { white-space: normal; }
+`;
+const emptyInventoryRequirements = [];
+const sameInventory = (a, b) => a.id === b.id && a.label === b.label && a.slot === b.slot;
+
 const InventorySelectionDialogContent = ({
   asteroidId,
   allowOtherEntity,
@@ -2428,6 +2507,8 @@ const InventorySelectionDialogContent = ({
   itemIds,
   itemIdsRequireAllAllowed,
   initialSelection,
+  initialSelections = [],
+  requirements,
   limitToControlled,
   limitToPrimary,
   onClose,
@@ -2446,6 +2527,12 @@ const InventorySelectionDialogContent = ({
   const [filterItemIds, setFilterItemIds] = useState();
   const [filterValue, setFilterValue] = useState('');
   const [selection, setSelection] = useState(initialSelection);
+  const [selections, setSelections] = useState(initialSelections);
+  const multiSelect = !!requirements;
+  const { isMobile } = useScreenSize();
+  const supply = useMaterialSources(requirements || emptyInventoryRequirements, multiSelect ? selections : emptyInventoryRequirements);
+  const requiredItemIds = useMemo(() => requirements ? requirements.map(item => item.product) : itemIds, [requirements, itemIds]);
+  const remainingAmounts = new Map(supply.missing.map(item => [item.product, item.amount]));
   const [showPermittedInventories, setShowPermittedInventories] = useState(true);
   const [showPublicInventories, setShowPublicInventories] = useState(false);
   const [sort, setSort] = useState(['distance', 'asc']);
@@ -2458,13 +2545,14 @@ const InventorySelectionDialogContent = ({
   // Orbit transfers are restricted to the crewed ship; fixed pickers need no discovery.
   const { data: crewedShip } = useShip((!limitToPrimary && otherLocation.lotIndex === 0 && crew?._location?.shipId === otherLocation.shipId) ? otherLocation.shipId : null);
   const productIds = useMemo(() => {
+    if (multiSelect) return requiredItemIds;
     if (requirePresenceOfItemIds) return itemIds;
     if (!isSourcing) return undefined;
     return filterItemIds ? Object.keys(filterItemIds).filter(id => filterItemIds[id]).map(Number) : itemIds;
-  }, [requirePresenceOfItemIds, itemIds, isSourcing, filterItemIds]);
+  }, [multiSelect, requiredItemIds, requirePresenceOfItemIds, itemIds, isSourcing, filterItemIds]);
   const { data: inventoryData, checking, isLoading: inventoriesLoading, isError: inventoriesError } = useAccessibleAsteroidInventories(
     otherLocation.lotIndex === 0 ? null : asteroidId,
-    { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds, excludeSites, itemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot, allowOtherEntity }
+    { isSourcing, limitToPrimary, limitToControlled, crewedShip, productIds, excludeSites, itemIds: requiredItemIds, itemIdsRequireAllAllowed, otherEntity, otherInvSlot, allowOtherEntity }
   );
 
   const inventories = useMemo(() => {
@@ -2521,16 +2609,61 @@ const InventorySelectionDialogContent = ({
     return display;
   }, [inventoryData, itemIds, otherLocation, limitToControlled, isSourcing, requirePresenceOfItemIds, asteroidId, excludedInventories]);
 
+  const multiInventories = useMemo(() => multiSelect ? inventories.map(row => {
+    const ref = { id: row.entity.id, label: row.entity.label, slot: row.slot };
+    const selected = selections.some(item => sameInventory(item, ref));
+    const items = selected
+      ? supply.sources.find(source => sameInventory({ ...source.inventory, slot: source.slot }, ref))?.items || []
+      : allocateSupplies(supply.missing, [{ inventory: row.entity, slot: row.slot,
+        contents: Object.entries(row.contentsObj).map(([product, amount]) => ({ product: Number(product), amount })) }]).sources[0]?.items || [];
+    return { ...row, ref, selected, items };
+  }) : [], [inventories, selections, supply.sources, supply.missing, multiSelect]);
+  const canUseSelections = multiSelect && selections.length > 0 && selections.length <= SourceAllocation.MAX_SOURCES
+    && !supply.loading && !supply.error && selections.every(ref => multiInventories.some(row => sameInventory(ref, row.ref) && !row.disabled));
+
   const onComplete = useCallback(() => {
+    if (multiSelect) {
+      if (!canUseSelections) return;
+      onSelected(selections);
+      onClose();
+      return;
+    }
     if (selection && !inventories.some((inventory) => inventory.key === selection && !inventory.disabled)) return;
     onSelected(selection ? JSON.parse(selection) : null);
     onClose();
-  }, [onClose, onSelected, selection, inventories]);
+  }, [onClose, onSelected, selection, inventories, multiSelect, canUseSelections, selections]);
 
   const specifiedItems = !!filterItemIds;
-  const soloItem = itemIds?.length === 1 ? itemIds[0] : null;
+  const soloItem = !multiSelect && itemIds?.length === 1 ? itemIds[0] : null;
 
+  const toggleInventory = useCallback(row => setSelections(previous => previous.some(ref => sameInventory(ref, row.ref))
+    ? previous.filter(ref => !sameInventory(ref, row.ref))
+    : previous.length < SourceAllocation.MAX_SOURCES ? [...previous, row.ref] : previous), []);
+  const selectionAllowed = useCallback(row => !row.disabled && (!simulationEnabled
+    || simulationActions.includes(`SelectInventory:${row.entity.label}.${row.entity.id}.${row.slot}`)), [simulationEnabled, simulationActions]);
   const columns = useMemo(() => {
+    if (multiSelect) return [
+      { key: 'selected', label: <CheckSmallIcon />, noMinWidth: true,
+        headStyle: { width: 38, flex: '0 0 38px' }, bodyStyle: { width: 38, flex: '0 0 38px' },
+        selector: row => <input type="checkbox" aria-label={`Select ${row.name}${row.slotLabel ? ` (${row.slotLabel})` : ''}`}
+          checked={row.selected} disabled={!row.selected && (!selectionAllowed(row) || selections.length >= SourceAllocation.MAX_SOURCES)}
+          onClick={event => event.stopPropagation()} onChange={() => toggleInventory(row)} /> },
+      { key: 'name', label: 'Inventory', sortField: 'name', noMinWidth: true,
+        headStyle: { width: '30%', flex: '0 0 30%' }, bodyStyle: { width: '30%', flex: '0 0 30%' },
+        selector: row => <InventoryName data-tooltip-content={row.name} data-tooltip-id="selectionDialogTooltip">
+          <div>{row.name}</div><small>{row.slotLabel || row.type} · {row.isControlled ? 'Controller' : row.isPermitted ? 'Permitted' : 'Public'}</small>
+        </InventoryName> },
+      ...(!limitToPrimary && !isMobile ? [{ key: 'distance', label: 'Distance', sortField: 'distance', noMinWidth: true,
+        headStyle: { width: 105, flex: '0 0 105px' }, bodyStyle: { width: 105, flex: '0 0 105px' },
+        selector: row => formatSurfaceDistance(row.distance) }] : []),
+      { key: 'materials', label: 'Materials contributed', noMinWidth: true,
+        selector: row => <HorizontalGallery label={`materials in ${row.name}`}>
+          {row.items.length ? row.items.map(item => <InventoryContribution key={item.product}>
+            <ResourceThumbnail resource={Product.TYPES[item.product]} size="24px" tooltipContainer="selectionDialogTooltip" />
+            <span>{formatResourceAmount(item.amount, item.product)}</span>
+          </InventoryContribution>) : <small>No additional materials needed</small>}
+        </HorizontalGallery> }
+    ];
     const useItemAmount = Object.values(filterItemIds || {}).filter((x) => !!x).length === 1
       ? Object.keys(filterItemIds).find((k) => filterItemIds[k])
       : false;
@@ -2601,7 +2734,7 @@ const InventorySelectionDialogContent = ({
           : null
       ),
     ].filter((x) => !!x);
-  }, [filterItemIds, isSourcing, limitToPrimary, specifiedItems]);
+  }, [filterItemIds, isSourcing, limitToPrimary, specifiedItems, multiSelect, selections.length, selectionAllowed, toggleInventory, isMobile]);
 
   const handleSort = useCallback((field) => () => {
     if (!field) return;
@@ -2622,10 +2755,10 @@ const InventorySelectionDialogContent = ({
     return {
       setRef: coachmarked ? setCoachmarkRef(COACHMARK_IDS.actionDialogTargetInventory) : null,
       disable: row.disabled,
-      onClick: () => setSelection(row.key),
-      isSelected: (selection === row.key),
+      onClick: () => multiSelect ? (row.selected || selectionAllowed(row)) && toggleInventory(row) : setSelection(row.key),
+      isSelected: multiSelect ? row.selected : (selection === row.key),
     };
-  }, [selection, coachmarks, setCoachmarkRef]);
+  }, [selection, coachmarks, setCoachmarkRef, multiSelect, selectionAllowed, toggleInventory]);
 
   const handleFilterChange = useCallback((e) => {
     setFilterValue(e.target.value);
@@ -2647,7 +2780,7 @@ const InventorySelectionDialogContent = ({
 
   const filteredInventories = useMemo(() => {
     const filterProductIds = isSourcing ? Object.keys(filterItemIds || {}).filter((k) => filterItemIds[k]) : [];
-    return inventories
+    return (multiSelect ? multiInventories : inventories)
       .map((inv) => {
         const productIdsInInv = filterProductIds.filter((k) => !!inv.contentsObj[k]);
         return {
@@ -2667,27 +2800,31 @@ const InventorySelectionDialogContent = ({
         };
       })
       .filter((inv) => {
+        if (multiSelect && inv.selected) return true;
         if (inv.disabled) return false;
+        if (multiSelect && !inv.items.length) return false;
         if (filterValue) {
           const lcFilterValue = (filterValue || '').toLowerCase();
           if (!inv.name.toLowerCase().includes(lcFilterValue)) return false;
         }
         if (!showPermittedInventories && !inv.isControlled && inv.isPermitted) return false;
         if (inv.authorization?.status === 'allowed' && !showPublicInventories && !inv.isControlled && !inv.isPermitted) return false;
-        if (filterProductIds?.length > 0 && inv.filteredItemTally === 0) return false;
+        if (!multiSelect && filterProductIds?.length > 0 && inv.filteredItemTally === 0) return false;
         return true;
       })
       .sort((a, b) => (sort[1] === 'desc' ? -1 : 1) * (a[sort[0]] < b[sort[0]] ? -1 : 1));
-  }, [filterItemIds, filterValue, inventories, isSourcing, showPermittedInventories, showPublicInventories, sort]);
+  }, [filterItemIds, filterValue, inventories, isSourcing, showPermittedInventories, showPublicInventories, sort, multiSelect, multiInventories]);
 
+  const TableWrapper = multiSelect ? MultiInventoryTableWrapper : InvSelectionTableWrapper;
   const isCompletable = useMemo(() => {
+    if (multiSelect) return canUseSelections && multiInventories.filter(row => row.selected).every(selectionAllowed);
     if (!inventories.some((inventory) => inventory.key === selection && !inventory.disabled)) return false;
     if (selection && simulationEnabled) {
       const selObj = inventories.find((i) => i.key === selection);
       return simulationActions.includes(`SelectInventory:${selObj?.entity?.label}.${selObj?.entity?.id}.${selObj?.slot}`);
     }
     return !!selection;
-  }, [selection, simulationEnabled, simulationActions, inventories])
+  }, [selection, simulationEnabled, simulationActions, inventories, multiSelect, canUseSelections, multiInventories, selectionAllowed])
 
   return (
     <SelectionDialog
@@ -2695,11 +2832,26 @@ const InventorySelectionDialogContent = ({
       onClose={onClose}
       onComplete={onComplete}
       open={open}
-      style={{ width: 820, maxWidth: 820, height: '80%' }}
+      style={{ width: 820, maxWidth: 'calc(100vw - 30px)', height: '80%' }}
+      completeLabel={multiSelect ? `Use ${selections.length} Inventor${selections.length === 1 ? 'y' : 'ies'}` : 'Done'}
+      selectionSummary={multiSelect ? `${selections.length} / ${SourceAllocation.MAX_SOURCES} inventories selected · ${supply.missing.length ? `${supply.missing.length} material${supply.missing.length === 1 ? '' : 's'} still needed` : 'All materials covered'}` : undefined}
       title={isSourcing && soloItem
         ? `Available ${Product.TYPES[soloItem].name}s`
         : 'Available Inventories'}>
-      <FilterRow>
+      {multiSelect && <>
+        <SectionTitle note={`${requirements.length - supply.missing.length} / ${requirements.length} covered`}>Materials Remaining</SectionTitle>
+        <InventoryRequirements aria-live="polite">
+          {requirements.map(item => <InventoryRequirement key={item.product} $covered={!remainingAmounts.has(item.product)}>
+            <ResourceThumbnail resource={Product.TYPES[item.product]} size="32px" tooltipContainer="selectionDialogTooltip" />
+            <div><label>{Product.TYPES[item.product].name}</label><span>
+              {remainingAmounts.has(item.product) ? `${formatResourceAmount(remainingAmounts.get(item.product), item.product)} left` : <><CheckSmallIcon /> Covered</>}
+              <small> / {formatResourceAmount(item.amount, item.product)}</small>
+            </span></div>
+          </InventoryRequirement>)}
+        </InventoryRequirements>
+        {supply.error && <WarningAlert><div>Unable to check selected supplies.</div></WarningAlert>}
+      </>}
+      <FilterRow $wrap={multiSelect}>
         <div>
           <TextInput
             onChange={handleFilterChange}
@@ -2708,7 +2860,7 @@ const InventorySelectionDialogContent = ({
             width={185} />
         </div>
 
-        {isSourcing && !itemIds && (
+        {isSourcing && !multiSelect && !itemIds && (
           <div>
             <StaticAutocomplete
               labelKey="name"
@@ -2727,7 +2879,7 @@ const InventorySelectionDialogContent = ({
           </div>
         )}
 
-        <div style={{ flex: 1 }} />
+        {!multiSelect && <div style={{ flex: 1 }} />}
 
         {!simulationEnabled && (
           <FilterWrapper isLimited={limitToControlled}>
@@ -2744,7 +2896,7 @@ const InventorySelectionDialogContent = ({
         )}
       </FilterRow>
 
-      {isSourcing && filterItemIds && (
+      {isSourcing && !multiSelect && filterItemIds && (
         <ItemFilterRow>
           {Object.keys(filterItemIds)
             .sort((a, b) => Product.TYPES[a]?.name < Product.TYPES[b]?.name ? -1 : 1)
@@ -2758,9 +2910,10 @@ const InventorySelectionDialogContent = ({
         </ItemFilterRow>
       )}
 
+      {multiSelect && <ItemFilterRow $remaining>{supply.loading ? 'Checking selected supplies…' : supply.missing.length ? `Matching ${supply.missing.length} remaining material${supply.missing.length === 1 ? '' : 's'}` : 'All requirements covered'}</ItemFilterRow>}
       {filteredInventories.length > 0
         ? (
-          <InvSelectionTableWrapper>
+          <TableWrapper>
             <DataTableComponent
               columns={columns}
               data={filteredInventories}
@@ -2770,10 +2923,10 @@ const InventorySelectionDialogContent = ({
               sortDirection={sort[1]}
               sortField={sort[0]}
             />
-          </InvSelectionTableWrapper>
+          </TableWrapper>
         )
         : (inventoriesLoading || checking || inventoriesError) ? null : (
-          requirePresenceOfItemIds
+          multiSelect ? <EmptyMessage>No additional inventories match the remaining materials.</EmptyMessage> : requirePresenceOfItemIds
           ? <EmptyMessage>You have no accessible inventories with these items on this asteroid.</EmptyMessage>
           : <EmptyMessage>You have no {otherEntity ? 'other ' : ''}available inventories on this asteroid.</EmptyMessage>
         )

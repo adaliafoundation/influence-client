@@ -6,6 +6,7 @@ import Construct from './Construct';
 import ControlAsteroid from './ControlAsteroid';
 import ControlShip from './ControlShip';
 import CoreSample from './CoreSample';
+import OngoingProspecting from './OngoingProspecting';
 import Deconstruct from './Deconstruct';
 import EjectCrew from './EjectCrew';
 import EjectGuestCrew from './EjectGuestCrew';
@@ -47,6 +48,7 @@ const ActionsButtons = {
   ControlAsteroid,
   ControlShip,
   CoreSample,
+  OngoingProspecting,
   Deconstruct,
   EmergencyModeCollect,
   EmergencyModeToggle,

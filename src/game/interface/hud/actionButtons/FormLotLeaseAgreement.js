@@ -4,61 +4,43 @@ import { FormLotAgreementIcon, SwayIcon } from '~/components/Icons';
 import useAgreementManager from '~/hooks/actionManagers/useAgreementManager';
 import useStore from '~/hooks/useStore';
 import useCrewContext from '~/hooks/useCrewContext';
+import useAsteroid from '~/hooks/useAsteroid';
+import useBlockTime from '~/hooks/useBlockTime';
 import { daysToSeconds, formatFixed } from '~/lib/utils';
 import { STARTER_LOT_LEASE_TERM, isStarterLotLeaseCandidate } from '~/lib/starterPacks';
 import {
-  getLotLeaseAuctionStatus,
-  getLotLeaseEligibility,
-  canRestoreExpiredLotLease,
+  getPreferredLotLease,
   toSway
 } from '~/lib/leaseUtils';
 import ActionButton from './ActionButton';
-import { Permission } from '@influenceth/sdk';
+import { Lot, Permission } from '@influenceth/sdk';
 import { COACHMARK_IDS } from '~/contexts/CoachmarkContext';
 import useCoachmarkRefSetter from '~/hooks/useCoachmarkRefSetter';
 import theme from '~/theme';
 
 // TODO: arguably, it would be more consistent to show this button in a disabled state, at least in some conditions
 const isVisible = ({ asteroid, lot, blockTime, crew, authorize }) => {
-  const policy = lot && Permission.getPolicyDetails(lot, undefined, blockTime)[Permission.IDS.USE_LOT];
-  if (getLotLeaseEligibility({ asteroid, lot, crew, policyType: policy?.policyType, authorize }).status !== 'allowed') return false;
-  let visible = false;
-
-  const auctionStatus = getLotLeaseAuctionStatus({ asteroid, lot, blockTime });
-  const isExpiredAuctionLease = !!(lot?.building && auctionStatus.expiredAgreement && !lot?._activeUseLotAgreement);
-
-  // Lease offers are presentation data, not evidence of current USE_LOT access.
-  visible = !!policy && [Permission.POLICY_IDS.PREPAID, Permission.POLICY_IDS.CONTRACT].includes(policy.policyType);
-
-  if (!visible && isExpiredAuctionLease && auctionStatus.isAuctionAvailable) {
-    visible = true;
-  }
-
-  if (visible && isExpiredAuctionLease) {
-    visible = (
-      !auctionStatus.isManualAuctionBlocked ||
-      canRestoreExpiredLotLease({
-        crewId: crew?.id,
-        lot,
-        expiredAgreement: auctionStatus.expiredAgreement
-      })
-    );
-  }
-
-  return visible;
+  const rawPolicy = lot && Permission.getPolicyDetails(lot, undefined, blockTime)[Permission.IDS.USE_LOT];
+  const policy = rawPolicy && { ...rawPolicy, policyDetails: {
+    ...rawPolicy.policyDetails, rate: toSway(rawPolicy.policyDetails?.rate),
+    initialTerm: Number(rawPolicy.policyDetails?.initialTerm || 0) / 86400
+  } };
+  return !!getPreferredLotLease({ asteroid, lot, crew, policy, blockTime, authorize }).action;
 };
 
-const FormLotLeaseAgreement = ({ asteroid, blockTime, crew, lot, simulation, simulationActions, _disabled }) => {
-  const { authorize } = useCrewContext();
+const FormLotLeaseAgreement = ({ lot, simulation, simulationActions = [], _disabled }) => {
+  const { crew, authorize } = useCrewContext();
+  const blockTime = useBlockTime();
+  const { data: asteroid } = useAsteroid(Lot.toPosition(lot.id).asteroidId);
   const { currentPolicy, pendingChange } = useAgreementManager(lot, Permission.IDS.USE_LOT);
-  const leaseEligibility = getLotLeaseEligibility({ asteroid, lot, crew, policyType: currentPolicy?.policyType, authorize });
+  const choice = getPreferredLotLease({ asteroid, lot, crew, policy: currentPolicy, blockTime, authorize });
   const setCoachmarkRef = useCoachmarkRefSetter();
 
   const onSetAction = useStore(s => s.dispatchActionDialog);
 
   const handleClick = useCallback(() => {
-    onSetAction('FORM_AGREEMENT', { entity: lot, permission: Permission.IDS.USE_LOT });
-  }, [lot]);
+    onSetAction('FORM_AGREEMENT', { entity: lot, permission: Permission.IDS.USE_LOT, leaseChoice: choice.action, leaseTerm: choice.restoreCost === null ? undefined : choice.term });
+  }, [onSetAction, lot, choice.action, choice.restoreCost, choice.term]);
 
   const disabledReason = useMemo(() => {
     if (_disabled) return 'loading...';
@@ -71,15 +53,12 @@ const FormLotLeaseAgreement = ({ asteroid, blockTime, crew, lot, simulation, sim
   }, [_disabled, lot?.building, lot?.surfaceShip, pendingChange, simulation, simulationActions]);
 
   const buttonProps = useMemo(() => {
-    const leaseRate = formatFixed((currentPolicy?.policyDetails?.rate || 0) * 24);
-    const auctionStatus = getLotLeaseAuctionStatus({ asteroid, lot, blockTime });
+    const leaseRate = formatFixed(choice.action === 'restore'
+      ? toSway(choice.auction.expiredAgreement.rate) * 24 : (currentPolicy?.policyDetails?.rate || 0) * 24);
+    const auctionStatus = choice.auction;
 
     if (lot?.building && auctionStatus?.expiredAgreement) {
-      if (canRestoreExpiredLotLease({
-        crewId: crew?.id,
-        lot,
-        expiredAgreement: auctionStatus.expiredAgreement
-      })) {
+      if (choice.action === 'restore') {
         return {
           label: (
             <>
@@ -112,9 +91,9 @@ const FormLotLeaseAgreement = ({ asteroid, blockTime, crew, lot, simulation, sim
     return {
       label: <>Lease Lot (<SwayIcon />{leaseRate} / day)</>,
     };
-  }, [asteroid, blockTime, crew, currentPolicy?.policyDetails?.initialTerm, currentPolicy?.policyDetails?.rate, currentPolicy?.policyType, lot]);
+  }, [asteroid, blockTime, crew, currentPolicy?.policyDetails?.initialTerm, currentPolicy?.policyDetails?.rate, currentPolicy?.policyType, lot, choice.action, choice.auction.expiredAgreement?.rate]);
 
-  if (leaseEligibility.status !== 'allowed') return null;
+  if (!choice.action) return null;
 
   return (
     <ActionButton
