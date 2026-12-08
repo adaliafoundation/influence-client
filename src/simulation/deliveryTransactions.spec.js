@@ -35,3 +35,15 @@ test('insufficient supplies leave the original inventories and shipment list unc
   expect(() => applyDeliveryTransaction(simulation, 'SendDelivery', vars, 100, options)).toThrow('Not enough materials');
   expect(JSON.stringify(simulation)).toBe(before);
 });
+
+test('batch shipments create individual deliveries and later timing sees earlier reservations', () => {
+  const { simulation, vars } = fixture();
+  const getTiming = jest.fn((_job, snapshot) => ({ finishTime: 200 + (snapshot.moduleDeliveries?.length || 0), crewReadyAt: 100, handling: [] }));
+  const sent = applyDeliveryTransaction(simulation, 'SendDelivery', [vars, vars], 100, { getTiming });
+  expect(sent.moduleDeliveries.map(delivery => delivery.Delivery.finishTime)).toEqual([200, 201]);
+  expect(sent.actionItems).toHaveLength(2);
+  expect(simulation.moduleDeliveries).toBeUndefined();
+  const original = JSON.stringify(simulation);
+  expect(() => applyDeliveryTransaction(simulation, 'SendDelivery', [vars, { ...vars, products: [{ product: Product.IDS.CEMENT, amount: Number.MAX_SAFE_INTEGER }] }], 100, options)).toThrow();
+  expect(JSON.stringify(simulation)).toBe(original);
+});

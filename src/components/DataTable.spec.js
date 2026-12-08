@@ -28,3 +28,19 @@ test('virtualized rows update selection and sorting without remounting their con
   view.unmount();
   expect(unmount).toHaveBeenCalledTimes(initialMounts);
 });
+
+test('expanded inventory rows retain input focus and initialize from existing selections', () => {
+  const columns = [
+    { key: 'name', label: 'Inventory', selector: row => row.name },
+    { key: '_expandable', skip: true, selector: row => <input aria-label="Quantity" value={row.amount} onChange={() => {}} /> }
+  ];
+  const wrapper = ({ children }) => <ThemeProvider theme={{ colors: { mainRGB: '0,100,200' }, cursors: { active: 'pointer' } }}>{children}</ThemeProvider>;
+  const props = { columns, keyField: 'id', getRowProps: () => ({ initialExpanded: true }) };
+  const view = render(<DataTable {...props} data={[{ id: 1, name: 'Warehouse', amount: 1 }]} />, { wrapper });
+  const input = screen.getByLabelText('Quantity');
+  input.focus();
+  view.rerender(<DataTable {...props} data={[{ id: 1, name: 'Warehouse', amount: 12 }]} />);
+  expect(screen.getByLabelText('Quantity')).toBe(input);
+  expect(input.value).toBe('12');
+  expect(document.activeElement).toBe(input);
+});

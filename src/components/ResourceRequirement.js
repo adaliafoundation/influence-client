@@ -29,14 +29,15 @@ const PartialUnderlay = styled.div`
   width: 100%;
 `;
 
-const ResourceRequirement = ({ isGathering, item, noStyles, ...props }) => {
+const ResourceRequirement = ({ isGathering, isRemaining, item, noStyles, ...props }) => {
   // badge amounts
   // (if gathering, show numerator and denominator)
   if (isGathering) {
     const { numerator, denominator, deficit } = formatResourceAmountRatio(item.numerator, item.denominator, props.resource.i);
     props.badge = numerator;
     props.badgeDenominator = denominator;
-    props.tooltipOverride = (deficit) ? `${props.resource?.name} (${deficit} needed)` : props.resource?.name;
+    props.tooltipOverride = isRemaining ? `${props.resource.name} (${formatResourceAmount(item.numerator, props.resource.i)} still needed)`
+      : (deficit) ? `${props.resource?.name} (${deficit} needed)` : props.resource?.name;
   // (else, show denominator if set (showing requirements) or numerator if not (showing something else))
   } else {
     props.badge = formatResourceAmount(item.denominator || item.numerator, props.resource.i);
@@ -45,12 +46,12 @@ const ResourceRequirement = ({ isGathering, item, noStyles, ...props }) => {
   // styles
   if (!noStyles) {
     // (needs not yet met)
-    if (item.denominator && item.numerator < item.denominator) {
+    if (item.denominator && (isRemaining ? item.numerator > 0 : item.numerator < item.denominator)) {
       if (props.isOutgoing) { // less scary looking
         props.backgroundColor = `rgba(${item.numerator > 0 ? theme.colors.mainRGB : '50, 50, 50'}, 0.25)`;
         props.badgeColor = item.numerator > 0 ? '#fff' : '#ccc';
         props.outlineColor = `rgba(${item.numerator > 0 ? theme.colors.mainRGB : '50, 50, 50'}, 0.75)`;
-        if (item.numerator > 0) { // (needs partially met)
+        if (item.numerator > 0 && !isRemaining) { // (needs partially met)
           props.underlay = <PartialUnderlay />;
           props.upperRightBadge = `+${(item.denominator - item.numerator).toLocaleString()}${props.resource.isAtomic ? '' : ' kg'}`;
           props.upperRightBadgeColor = theme.colors.main;
@@ -59,14 +60,14 @@ const ResourceRequirement = ({ isGathering, item, noStyles, ...props }) => {
         props.backgroundColor = `rgba(${incompleteRGB}, 0.25)`;
         props.badgeColor = theme.colors.lightOrange;
         props.outlineColor = `rgba(${incompleteRGB}, 0.75)`;
-        if (item.numerator > 0) { // (needs partially met)
+        if (item.numerator > 0 && !isRemaining) { // (needs partially met)
           props.underlay = <PartialUnderlay />;
           props.upperRightBadge = `-${(item.denominator - item.numerator).toLocaleString()}${props.resource.isAtomic ? '' : ' kg'}`;
         }
       }
 
     // (needs met)
-    } else if (item.denominator && item.numerator === item.denominator) {
+    } else if (item.denominator && (isRemaining ? item.numerator === 0 : item.numerator === item.denominator)) {
       props.backgroundColor = `rgba(${completeRGB}, 0.25)`;
       props.badgeColor = theme.colors.darkGreen;
       props.outlineColor = `rgba(${completeRGB}, 0.5)`;

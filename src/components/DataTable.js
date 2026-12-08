@@ -307,7 +307,11 @@ const getVisibleColumns = (columns) => columns.filter((c) => !c.skip);
 const hasExpandableColumn = (columns) => columns.some((c) => c.key === '_expandable' && !c.skip);
 
 const ExpandableDataTableRow = ({ columns, getRowProps, row, sortDirection, sortField, visibleColumns }) => {
-  const [expanded, setExpanded] = useState(false);
+  const rowProps = useMemo(() => {
+    return (getRowProps ? getRowProps(row) : null) || {};
+  }, [getRowProps, row]);
+  const { initialExpanded, ...displayProps } = rowProps;
+  const [expanded, setExpanded] = useState(() => !!initialExpanded);
 
   const expandableContent = useMemo(() => {
     const getContent = columns.find((c) => c.key === '_expandable')?.selector;
@@ -319,14 +323,10 @@ const ExpandableDataTableRow = ({ columns, getRowProps, row, sortDirection, sort
     if (expandableContent) setExpanded((e) => !e);
   }, [expandableContent]);
 
-  const rowProps = useMemo(() => {
-    return (getRowProps ? getRowProps(row) : null) || {};
-  }, [getRowProps, row]);
-
   return (
     <>
       <DataTableRow
-        {...rowProps}
+        {...displayProps}
         ref={rowProps.setRef}
         clickable={rowProps?.onClick || !!expandableContent}
         isSelected={reactBool(rowProps?.isSelected || expanded)}
@@ -348,7 +348,7 @@ const ExpandableDataTableRow = ({ columns, getRowProps, row, sortDirection, sort
       {expanded && expandableContent && (
         <DataTableRow isSelected>
           <DataTableCell expandableContent colSpan={visibleColumns.length}>
-            {expandableContent}
+            <CellInner wrap>{expandableContent}</CellInner>
           </DataTableCell>
         </DataTableRow>
       )}
