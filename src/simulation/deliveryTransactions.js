@@ -23,6 +23,7 @@ export function createTrainingDelivery(simulation, { origin, originSlot, destina
 }
 
 export function applyDeliveryTransaction(simulation, key, vars, now, options = {}) {
+  if (Array.isArray(vars)) return vars.reduce((state, entry) => applyDeliveryTransaction(state, key, entry, now, options), simulation);
   const next = JSON.parse(JSON.stringify(simulation));
   if (key === 'ReceiveDelivery') {
     const delivery = next.moduleDeliveries?.find(item => item.id === vars.delivery.id);
@@ -41,7 +42,7 @@ export function applyDeliveryTransaction(simulation, key, vars, now, options = {
   const mask = Inventory.TYPES[inventory.inventoryType].productConstraints;
   if (mask && contents.some(item => !Object.prototype.hasOwnProperty.call(mask, item.product))) throw new Error('The destination cannot store these materials.');
   const timing = options.getTiming({ facility: vars.origin, sources: [{ inventory: vars.origin, slot: vars.origin_slot, items: contents }],
-    destination: vars.dest, destinationSlot: vars.dest_slot, outputs: contents, transfer: true });
+    destination: vars.dest, destinationSlot: vars.dest_slot, outputs: contents, transfer: true }, next);
   changeTrainingInventory(next, vars.origin, vars.origin_slot, contents, -1);
   applyTrainingTiming(next, timing);
   createTrainingDelivery(next, { origin: vars.origin, originSlot: vars.origin_slot, destination: vars.dest,

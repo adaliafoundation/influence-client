@@ -76,7 +76,8 @@ const useDeliveryManager = ({ destination, destinationSlot, origin, originSlot, 
   }), [crew?.id]);
 
   const pendingDeliveries = useMemo(() => {
-    return pendingTransactions.filter(({ key, vars, ...pendingProps }) => (txHash && txHash === pendingProps.txHash) || (
+    return pendingTransactions.flatMap(tx => ['SendDelivery', 'PackageDelivery'].includes(tx.key) && Array.isArray(tx.vars)
+      ? tx.vars.map(vars => ({ ...tx, vars })) : [tx]).filter(({ key, vars, ...pendingProps }) => (txHash && txHash === pendingProps.txHash) || (
       (key === 'SendDelivery' || key === 'PackageDelivery')
       && (
         (!destination || (vars.dest.label === destination.label && vars.dest.id === destination.id))

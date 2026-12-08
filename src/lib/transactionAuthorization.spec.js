@@ -115,3 +115,11 @@ test.each(['ProspectingStart', 'ProspectingSample'])('%s uses contract lot-acces
   expect(await recheckTransactionAuthorization(key, vars, recheck))
     .toMatchObject({ status: 'denied', reason: 'active-tenant-precedence' });
 });
+
+test('batched delivery preflight checks every source and stops on a later permission failure', async () => {
+  const secondOrigin = { label: 5, id: 4 };
+  const recheck = jest.fn(async (_intent, [, target]) => ({ status: target.id === secondOrigin.id ? 'denied' : 'allowed' }));
+  const vars = [origin, secondOrigin].map(source => ({ caller_crew: crew, origin: source, dest }));
+  expect((await recheckTransactionAuthorization('SendDelivery', vars, recheck)).status).toBe('denied');
+  expect(recheck).toHaveBeenLastCalledWith('can', [crew, secondOrigin, Permission.IDS.REMOVE_PRODUCTS], [crew, secondOrigin]);
+});

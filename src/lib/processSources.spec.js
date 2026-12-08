@@ -34,3 +34,21 @@ test('allocates split recipes without spending unrelated goods or surplus', () =
   ]);
   expect(() => allocateSupplies(requirements, [inventories[0], inventories[0]])).toThrow('already selected');
 });
+
+test('explicit quantities cap each source without silently filling from its other goods', () => {
+  const inventories = [
+    { inventory: { label: 5, id: 1 }, slot: 2, contents: [{ product: 1, amount: 100 }, { product: 2, amount: 100 }], items: [{ product: 1, amount: 3 }] },
+    { inventory: { label: 5, id: 2 }, slot: 2, contents: [{ product: 1, amount: 100 }], items: [{ product: 1, amount: 2 }] }
+  ];
+  expect(allocateSupplies([{ product: 1, amount: 10 }, { product: 2, amount: 1 }], inventories)).toMatchObject({
+    sources: [{ items: [{ product: 1, amount: 3 }] }, { items: [{ product: 1, amount: 2 }] }],
+    missing: [{ product: 1, amount: 5 }, { product: 2, amount: 1 }]
+  });
+});
+
+test('UI allocation supports fully supplied recipes and cargo with more than twelve products', () => {
+  expect(allocateSupplies([{ product: 1, amount: 0 }], [])).toEqual({ sources: [], missing: [] });
+  const requirements = Array.from({ length: 13 }, (_, index) => ({ product: index + 1, amount: 1 }));
+  const inventory = { inventory: { label: 5, id: 1 }, slot: 2, contents: requirements, items: requirements };
+  expect(allocateSupplies(requirements, [inventory])).toMatchObject({ sources: [{ items: requirements }], missing: [] });
+});

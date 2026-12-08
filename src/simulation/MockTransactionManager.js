@@ -47,7 +47,7 @@ const MockTransactionManager = () => {
         const now = Math.floor(Date.now() / 1000) + (current.timeOffset || 0);
         const next = applyTrainingTransaction(current, tx.key, tx.vars, Math.floor(Date.now() / 1000) + (current.timeOffset || 0), {
           timeAcceleration: crew._timeAcceleration, inventoryBonuses: crew._inventoryBonuses, asteroid: trainingAsteroid,
-          getTiming: job => getTrainingProductionTiming(current, { crew, now,
+          getTiming: (job, snapshot = current) => getTrainingProductionTiming(snapshot, { crew, now,
             travelBonus: ability(Crewmate.ABILITY_IDS.HOPPER_TRANSPORT_TIME), distanceBonus: ability(Crewmate.ABILITY_IDS.FREE_TRANSPORT_DISTANCE) }, job),
           constructionBonus: ability(Crewmate.ABILITY_IDS.CONSTRUCTION_TIME),
           recoveryBonus: ability(Crewmate.ABILITY_IDS.DECONSTRUCTION_YIELD),

@@ -607,7 +607,7 @@ const formatAsTx = (item) => {
     }
     case 'PackageDelivery': {
       formatted.icon = <SurfaceTransferIcon />;
-      formatted.label = 'Propose Transfer';
+      formatted.label = Array.isArray(item.vars) ? `Propose ${item.vars.length} Transfers` : 'Propose Transfer';
       formatted.asteroidId = item.meta?.asteroidId;
       formatted.lotId = item.meta?.lotId;
       formatted.onClick = ({ openDialog }) => {
@@ -617,7 +617,7 @@ const formatAsTx = (item) => {
     }
     case 'SendDelivery': {
       formatted.icon = <SurfaceTransferIcon />;
-      formatted.label = 'Start Transfer';
+      formatted.label = Array.isArray(item.vars) ? `Start ${item.vars.length} Transfers` : 'Start Transfer';
       formatted.asteroidId = item.meta?.asteroidId;
       formatted.lotId = item.meta?.lotId;
       formatted.onClick = ({ openDialog }) => {

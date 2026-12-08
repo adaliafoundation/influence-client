@@ -53,6 +53,8 @@ const EXPLICIT_AUTHORIZATION_PRIMARY_TYPE = 'InfluenceTransactionAuthorization';
 // TODO: when equalityTest is ['callerCrew.id'], can't it just be `true`?
 const missionEquality = ['assignment.campaign', 'assignment.subject.label', 'assignment.subject.id', 'assignment.mission'];
 const customConfigs = {
+  SendDelivery: { isBatchable: true },
+  PackageDelivery: { isBatchable: true },
   AcceptMission: { equalityTest: missionEquality, isUnblockable: true },
   ClaimMissionReward: { equalityTest: missionEquality, isUnblockable: true },
   MissionValidate: { equalityTest: missionEquality, isUnblockable: true },

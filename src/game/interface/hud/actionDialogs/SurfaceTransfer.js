@@ -1,3 +1,4 @@
+import ShipmentPlanner from './ShipmentPlanner';
 import useBlockTime from '~/hooks/useBlockTime';
 import useSourceArrivals from '~/hooks/useSourceArrivals';
 import useBuildingModules from '~/hooks/useBuildingModules';
@@ -767,4 +768,6 @@ const Wrapper = (props) => {
   )
 };
 
-export default Wrapper;
+export default function SurfaceTransferDialog(props) {
+  return props.deliveryId || props.txHash ? <Wrapper {...props} /> : <ShipmentPlanner {...props} />;
+}

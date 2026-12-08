@@ -70,6 +70,7 @@ import DataTableComponent from '~/components/DataTable';
 import HorizontalGallery from '~/components/HorizontalGallery';
 import useMaterialSources from '~/hooks/useMaterialSources';
 import { allocateSupplies } from '~/lib/processSources';
+import { sameInventory, setInventoryItems, sumSelectedItems } from '~/lib/inventorySelection';
 import Autocomplete, { StaticAutocomplete } from '~/components/Autocomplete';
 import useScreenSize from '~/hooks/useScreenSize';
 import useStore from '~/hooks/useStore';
@@ -720,7 +721,7 @@ const IngredientsList = styled(FlexSectionInputBody)`
   `}
   column-gap: 5px;
   display: grid;
-  grid-template-columns: repeat(${p => p.columns || 7}, 95px);
+  grid-template-columns: ${p => p.responsive ? 'repeat(auto-fill, 95px)' : `repeat(${p.columns || 7}, 95px)`};
   padding: 5px;
   position: relative;
   row-gap: 5px;
@@ -976,6 +977,7 @@ export const MultiSourceWrapper = styled(AssetBlock)`
   width: 50%;
   & > button, & > div > button {
     width: 100%;
+    max-width: 320px;
   }
   & > button > div, & > div > button > div {
     & > svg {
@@ -2441,41 +2443,6 @@ const FilterWrapper = ({ children, isLimited }) => {
   return <>{children}</>;
 }
 
-const InventoryRequirements = styled.div`
-  display: grid;
-  gap: 8px 16px;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-bottom: 16px;
-  @media (max-width: ${p => p.theme.breakpoints.mobile}px) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-`;
-const InventoryRequirement = styled.div`
-  height: 40px;
-  align-items: center;
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  & > div:first-child { flex-shrink: 0; }
-  & > div:last-child { min-width: 0; }
-  label {
-    display: block;
-    font-size: 12px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  span {
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: ${p => p.$covered ? p.theme.colors.main : p.theme.colors.lightOrange};
-    font-size: 13px;
-    font-variant-numeric: tabular-nums;
-  }
-  small { color: #999; }
-`;
 const InventoryName = styled.div`
   min-width: 0;
   width: 100%;
@@ -2494,8 +2461,47 @@ const MultiInventoryTableWrapper = styled(InvSelectionTableWrapper)`
   td > div, th > div { padding: 0 8px; min-width: 0; }
   th:last-child > div { white-space: normal; }
 `;
+const InventorySelectionSummary = styled.div`
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  width: 100%;
+  & > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & > div { flex: 1; min-width: 0; }
+  & > button { flex-shrink: 0; }
+`;
+const InventorySourceItems = styled.div`
+  padding: 8px 12px;
+  width: 100%;
+  & > div {
+    align-items: center;
+    border-bottom: 1px solid #222;
+    display: grid;
+    gap: 10px;
+    grid-template-columns: minmax(0, 1fr) 155px;
+    min-height: 48px;
+    &:last-child { border-bottom: 0; }
+  }
+`;
+const InventoryStockLabel = styled.label`
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  & > div:first-child { flex-shrink: 0; }
+  span { min-width: 0; }
+  b { display: block; font-size: 13px; font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  small { color: #777; font-size: 11px; }
+`;
+const InventoryQuantity = styled.div`
+  align-items: center;
+  display: grid;
+  gap: 4px;
+  grid-template-columns: minmax(0, 1fr) 24px 30px;
+  small { color: #999; }
+`;
 const emptyInventoryRequirements = [];
-const sameInventory = (a, b) => a.id === b.id && a.label === b.label && a.slot === b.slot;
 
 const InventorySelectionDialogContent = ({
   asteroidId,
@@ -2509,6 +2515,7 @@ const InventorySelectionDialogContent = ({
   initialSelection,
   initialSelections = [],
   requirements,
+  selectItems = false,
   limitToControlled,
   limitToPrimary,
   onClose,
@@ -2528,9 +2535,9 @@ const InventorySelectionDialogContent = ({
   const [filterValue, setFilterValue] = useState('');
   const [selection, setSelection] = useState(initialSelection);
   const [selections, setSelections] = useState(initialSelections);
-  const multiSelect = !!requirements;
+  const multiSelect = selectItems || !!requirements;
   const { isMobile } = useScreenSize();
-  const supply = useMaterialSources(requirements || emptyInventoryRequirements, multiSelect ? selections : emptyInventoryRequirements);
+  const supply = useMaterialSources(multiSelect ? requirements : emptyInventoryRequirements, multiSelect ? selections : emptyInventoryRequirements);
   const requiredItemIds = useMemo(() => requirements ? requirements.map(item => item.product) : itemIds, [requirements, itemIds]);
   const remainingAmounts = new Map(supply.missing.map(item => [item.product, item.amount]));
   const [showPermittedInventories, setShowPermittedInventories] = useState(true);
@@ -2595,6 +2602,7 @@ const InventorySelectionDialogContent = ({
           isPermitted: access.status === 'allowed' && access.reason !== 'public-policy',
 
           contentsObj,
+          contents: inv.contents || [],
           name: entity.Ship ? formatters.shipName(entity) : formatters.buildingName(entity),
           type: entity.Ship ? Ship.TYPES[entity.Ship?.shipType]?.name : Building.TYPES[entity.Building?.buildingType]?.name,
           slot: inv.slot,
@@ -2611,43 +2619,54 @@ const InventorySelectionDialogContent = ({
 
   const multiInventories = useMemo(() => multiSelect ? inventories.map(row => {
     const ref = { id: row.entity.id, label: row.entity.label, slot: row.slot };
-    const selected = selections.some(item => sameInventory(item, ref));
+    const selected = supply.sources.some(source => sameInventory({ ...source.inventory, slot: source.slot }, ref));
     const items = selected
       ? supply.sources.find(source => sameInventory({ ...source.inventory, slot: source.slot }, ref))?.items || []
       : allocateSupplies(supply.missing, [{ inventory: row.entity, slot: row.slot,
         contents: Object.entries(row.contentsObj).map(([product, amount]) => ({ product: Number(product), amount })) }]).sources[0]?.items || [];
     return { ...row, ref, selected, items };
   }) : [], [inventories, selections, supply.sources, supply.missing, multiSelect]);
-  const canUseSelections = multiSelect && selections.length > 0 && selections.length <= SourceAllocation.MAX_SOURCES
-    && !supply.loading && !supply.error && selections.every(ref => multiInventories.some(row => sameInventory(ref, row.ref) && !row.disabled));
+  const selectedInventories = selections.filter(ref => ref.items === undefined || ref.items.length > 0);
+  const selectedCount = selectedInventories.length;
+  const canUseSelections = multiSelect && supply.sources.length > 0 && selectedCount <= SourceAllocation.MAX_SOURCES
+    && !supply.loading && !supply.error && selectedInventories.every(ref => multiInventories.some(row => sameInventory(ref, row.ref) && !row.disabled));
 
   const onComplete = useCallback(() => {
     if (multiSelect) {
       if (!canUseSelections) return;
-      onSelected(selections);
+      onSelected(supply.sources.map(source => ({ ...source.inventory, slot: source.slot, items: source.items })));
       onClose();
       return;
     }
     if (selection && !inventories.some((inventory) => inventory.key === selection && !inventory.disabled)) return;
     onSelected(selection ? JSON.parse(selection) : null);
     onClose();
-  }, [onClose, onSelected, selection, inventories, multiSelect, canUseSelections, selections]);
+  }, [onClose, onSelected, selection, inventories, multiSelect, canUseSelections, selections, supply.sources]);
 
   const specifiedItems = !!filterItemIds;
   const soloItem = !multiSelect && itemIds?.length === 1 ? itemIds[0] : null;
 
-  const toggleInventory = useCallback(row => setSelections(previous => previous.some(ref => sameInventory(ref, row.ref))
-    ? previous.filter(ref => !sameInventory(ref, row.ref))
-    : previous.length < SourceAllocation.MAX_SOURCES ? [...previous, row.ref] : previous), []);
+  const setRowItems = useCallback((row, items) => setSelections(previous =>
+    setInventoryItems(previous, row.ref, items)), []);
+  const maxItemAmount = useCallback((row, product) => {
+    const stock = row.contentsObj[product] || 0;
+    if (!requirements) return stock;
+    const own = row.selected ? row.items.find(item => item.product === product)?.amount || 0 : 0;
+    return Math.min(stock, (supply.missing.find(item => item.product === product)?.amount || 0) + own);
+  }, [requirements, supply.missing]);
   const selectionAllowed = useCallback(row => !row.disabled && (!simulationEnabled
     || simulationActions.includes(`SelectInventory:${row.entity.label}.${row.entity.id}.${row.slot}`)), [simulationEnabled, simulationActions]);
+  const editAmount = useCallback((row, product, value) => {
+    const amount = Math.max(0, Math.min(maxItemAmount(row, product), Math.floor(Number(value) || 0)));
+    setRowItems(row, [...(row.selected ? row.items : []).filter(item => item.product !== product), { product, amount }]);
+  }, [maxItemAmount, setRowItems]);
   const columns = useMemo(() => {
     if (multiSelect) return [
-      { key: 'selected', label: <CheckSmallIcon />, noMinWidth: true,
+      { key: 'expand', label: <InventoryIcon />, noMinWidth: true,
         headStyle: { width: 38, flex: '0 0 38px' }, bodyStyle: { width: 38, flex: '0 0 38px' },
-        selector: row => <input type="checkbox" aria-label={`Select ${row.name}${row.slotLabel ? ` (${row.slotLabel})` : ''}`}
-          checked={row.selected} disabled={!row.selected && (!selectionAllowed(row) || selections.length >= SourceAllocation.MAX_SOURCES)}
-          onClick={event => event.stopPropagation()} onChange={() => toggleInventory(row)} /> },
+        selector: (row, { expanded }) => <IconButton borderless marginless aria-label={`${expanded ? 'Collapse' : 'Expand'} ${row.name}`} aria-expanded={expanded}>
+          {expanded ? <CaretIcon /> : <ChevronRightIcon />}
+        </IconButton> },
       { key: 'name', label: 'Inventory', sortField: 'name', noMinWidth: true,
         headStyle: { width: '30%', flex: '0 0 30%' }, bodyStyle: { width: '30%', flex: '0 0 30%' },
         selector: row => <InventoryName data-tooltip-content={row.name} data-tooltip-id="selectionDialogTooltip">
@@ -2657,12 +2676,39 @@ const InventorySelectionDialogContent = ({
         headStyle: { width: 105, flex: '0 0 105px' }, bodyStyle: { width: 105, flex: '0 0 105px' },
         selector: row => formatSurfaceDistance(row.distance) }] : []),
       { key: 'materials', label: 'Materials contributed', noMinWidth: true,
-        selector: row => <HorizontalGallery label={`materials in ${row.name}`}>
-          {row.items.length ? row.items.map(item => <InventoryContribution key={item.product}>
-            <ResourceThumbnail resource={Product.TYPES[item.product]} size="24px" tooltipContainer="selectionDialogTooltip" />
-            <span>{formatResourceAmount(item.amount, item.product)}</span>
-          </InventoryContribution>) : <small>No additional materials needed</small>}
-        </HorizontalGallery> }
+        selector: row => <InventorySelectionSummary onClick={event => event.stopPropagation()}>
+          <HorizontalGallery label={`materials from ${row.name}`}>
+            {(row.selected || requirements ? row.items : []).map(item => <InventoryContribution key={item.product}>
+              <ResourceThumbnail resource={Product.TYPES[item.product]} size="32px" borderless tooltipContainer="selectionDialogTooltip" />
+              <span>{formatResourceAmount(item.amount, item.product)}</span>
+            </InventoryContribution>)}
+            {!row.selected && !requirements && <span>Choose items below</span>}
+          </HorizontalGallery>
+          {requirements && <Button size="small" disabled={!selectionAllowed(row) || (!row.selected && selectedCount >= SourceAllocation.MAX_SOURCES)}
+            onClick={() => setRowItems(row, requirements.map(item => ({ product: item.product, amount: maxItemAmount(row, item.product) })))}>Fill needed</Button>}
+        </InventorySelectionSummary> },
+      { key: '_expandable', skip: true, selector: row => <InventorySourceItems onClick={event => event.stopPropagation()}>
+        {row.contents.filter(item => item.amount > 0 && (!requirements || requirements.some(needed => needed.product === Number(item.product)))).map(item => {
+          const product = Number(item.product), resource = Product.TYPES[product];
+          const amount = row.selected ? row.items.find(selected => selected.product === product)?.amount || 0 : 0;
+          const max = maxItemAmount(row, product);
+          const scale = !resource.isAtomic && item.amount >= 1000 ? 1000 : 1;
+          const disabled = !selectionAllowed(row) || (!row.selected && selectedCount >= SourceAllocation.MAX_SOURCES);
+          const id = `inventory-${row.entity.label}-${row.entity.id}-${row.slot}-${product}`;
+          return <div key={product}>
+            <InventoryStockLabel htmlFor={id}>
+              <ResourceThumbnail resource={resource} borderless size="32px" tooltipContainer="selectionDialogTooltip" />
+              <span><b>{resource.name}</b><small>{formatResourceAmount(item.amount, product)} available</small></span>
+            </InventoryStockLabel>
+            <InventoryQuantity>
+              <TextInput id={id} type="number" min="0" max={max / scale} step={1 / scale} aria-label={`${resource.name} from ${row.name}`}
+                disabled={disabled} value={amount / scale} onChange={event => editAmount(row, product, Math.round(Number(event.target.value) * scale))} />
+              <small>{resource.isAtomic ? '' : scale === 1000 ? 't' : 'kg'}</small>
+              <IconButton borderless marginless disabled={disabled || max === 0} onClick={() => editAmount(row, product, max)} aria-label={`Maximum ${resource.name} from ${row.name}`}>Max</IconButton>
+            </InventoryQuantity>
+          </div>;
+        })}
+      </InventorySourceItems> }
     ];
     const useItemAmount = Object.values(filterItemIds || {}).filter((x) => !!x).length === 1
       ? Object.keys(filterItemIds).find((k) => filterItemIds[k])
@@ -2734,7 +2780,7 @@ const InventorySelectionDialogContent = ({
           : null
       ),
     ].filter((x) => !!x);
-  }, [filterItemIds, isSourcing, limitToPrimary, specifiedItems, multiSelect, selections.length, selectionAllowed, toggleInventory, isMobile]);
+  }, [filterItemIds, isSourcing, limitToPrimary, specifiedItems, multiSelect, selectedCount, selectionAllowed, setRowItems, maxItemAmount, editAmount, requirements, isMobile]);
 
   const handleSort = useCallback((field) => () => {
     if (!field) return;
@@ -2755,10 +2801,11 @@ const InventorySelectionDialogContent = ({
     return {
       setRef: coachmarked ? setCoachmarkRef(COACHMARK_IDS.actionDialogTargetInventory) : null,
       disable: row.disabled,
-      onClick: () => multiSelect ? (row.selected || selectionAllowed(row)) && toggleInventory(row) : setSelection(row.key),
+      onClick: multiSelect ? undefined : () => setSelection(row.key),
       isSelected: multiSelect ? row.selected : (selection === row.key),
+      initialExpanded: multiSelect && initialSelections.some(ref => sameInventory(ref, row.ref)),
     };
-  }, [selection, coachmarks, setCoachmarkRef, multiSelect, selectionAllowed, toggleInventory]);
+  }, [selection, coachmarks, setCoachmarkRef, multiSelect, initialSelections]);
 
   const handleFilterChange = useCallback((e) => {
     setFilterValue(e.target.value);
@@ -2802,7 +2849,7 @@ const InventorySelectionDialogContent = ({
       .filter((inv) => {
         if (multiSelect && inv.selected) return true;
         if (inv.disabled) return false;
-        if (multiSelect && !inv.items.length) return false;
+        if (multiSelect && requirements && !inv.items.length) return false;
         if (filterValue) {
           const lcFilterValue = (filterValue || '').toLowerCase();
           if (!inv.name.toLowerCase().includes(lcFilterValue)) return false;
@@ -2813,7 +2860,7 @@ const InventorySelectionDialogContent = ({
         return true;
       })
       .sort((a, b) => (sort[1] === 'desc' ? -1 : 1) * (a[sort[0]] < b[sort[0]] ? -1 : 1));
-  }, [filterItemIds, filterValue, inventories, isSourcing, showPermittedInventories, showPublicInventories, sort, multiSelect, multiInventories]);
+  }, [filterItemIds, filterValue, inventories, isSourcing, showPermittedInventories, showPublicInventories, sort, multiSelect, multiInventories, requirements]);
 
   const TableWrapper = multiSelect ? MultiInventoryTableWrapper : InvSelectionTableWrapper;
   const isCompletable = useMemo(() => {
@@ -2833,22 +2880,17 @@ const InventorySelectionDialogContent = ({
       onComplete={onComplete}
       open={open}
       style={{ width: 820, maxWidth: 'calc(100vw - 30px)', height: '80%' }}
-      completeLabel={multiSelect ? `Use ${selections.length} Inventor${selections.length === 1 ? 'y' : 'ies'}` : 'Done'}
-      selectionSummary={multiSelect ? `${selections.length} / ${SourceAllocation.MAX_SOURCES} inventories selected · ${supply.missing.length ? `${supply.missing.length} material${supply.missing.length === 1 ? '' : 's'} still needed` : 'All materials covered'}` : undefined}
+      completeLabel={multiSelect ? `Use ${selectedCount} Inventor${selectedCount === 1 ? 'y' : 'ies'}` : 'Done'}
+      selectionSummary={multiSelect ? `${selectedCount} / ${SourceAllocation.MAX_SOURCES} inventories selected · ${requirements ? (supply.missing.length ? `${supply.missing.length} material${supply.missing.length === 1 ? '' : 's'} still needed` : 'All materials covered') : 'Custom cargo'}` : undefined}
       title={isSourcing && soloItem
         ? `Available ${Product.TYPES[soloItem].name}s`
         : 'Available Inventories'}>
       {multiSelect && <>
-        <SectionTitle note={`${requirements.length - supply.missing.length} / ${requirements.length} covered`}>Materials Remaining</SectionTitle>
-        <InventoryRequirements aria-live="polite">
-          {requirements.map(item => <InventoryRequirement key={item.product} $covered={!remainingAmounts.has(item.product)}>
-            <ResourceThumbnail resource={Product.TYPES[item.product]} size="32px" tooltipContainer="selectionDialogTooltip" />
-            <div><label>{Product.TYPES[item.product].name}</label><span>
-              {remainingAmounts.has(item.product) ? `${formatResourceAmount(remainingAmounts.get(item.product), item.product)} left` : <><CheckSmallIcon /> Covered</>}
-              <small> / {formatResourceAmount(item.amount, item.product)}</small>
-            </span></div>
-          </InventoryRequirement>)}
-        </InventoryRequirements>
+        <ResourceGridSection label={requirements ? 'Materials Remaining' : 'Selected Cargo'} responsive
+          items={requirements ? requirements.map(item => ({ i: item.product, numerator: remainingAmounts.get(item.product) || 0, denominator: item.amount }))
+            : sumSelectedItems(supply.sources).map(item => ({ i: item.product, numerator: item.amount }))}
+          isGathering={!!requirements} isRemaining={!!requirements} summaryLabel={requirements ? 'Remaining:' : 'Total Cargo:'}
+          theming={requirements && supply.missing.length ? 'warning' : 'default'} tooltipContainer="selectionDialogTooltip" />
         {supply.error && <WarningAlert><div>Unable to check selected supplies.</div></WarningAlert>}
       </>}
       <FilterRow $wrap={multiSelect}>
@@ -2910,12 +2952,13 @@ const InventorySelectionDialogContent = ({
         </ItemFilterRow>
       )}
 
-      {multiSelect && <ItemFilterRow $remaining>{supply.loading ? 'Checking selected supplies…' : supply.missing.length ? `Matching ${supply.missing.length} remaining material${supply.missing.length === 1 ? '' : 's'}` : 'All requirements covered'}</ItemFilterRow>}
+      {multiSelect && requirements && <ItemFilterRow $remaining>{supply.loading ? 'Checking selected supplies…' : supply.missing.length ? `Matching ${supply.missing.length} remaining material${supply.missing.length === 1 ? '' : 's'}` : 'All requirements covered'}</ItemFilterRow>}
       {filteredInventories.length > 0
         ? (
           <TableWrapper>
             <DataTableComponent
               columns={columns}
+              virtualized={multiSelect ? false : undefined}
               data={filteredInventories}
               getRowProps={getRowProps}
               keyField="key"
@@ -4082,6 +4125,10 @@ export const ResourceGridSectionInner = ({
   errorMessage,
   hideTotals = false,
   isGathering,
+  isRemaining,
+  responsive,
+  tooltipContainer = 'actionDialogTooltip',
+  summaryLabel,
   items,
   onClick,
   minCells = 0,
@@ -4097,18 +4144,19 @@ export const ResourceGridSectionInner = ({
       }
       let sumValue = numerator;
       if (selected !== undefined) sumValue = selected;
-      else if (denominator !== undefined) sumValue = denominator;
+      else if (denominator !== undefined && !isRemaining) sumValue = denominator;
 
       acc.totalItems += (selected === undefined || selected > 0) ? 1 : 0;
       acc.totalMass += sumValue * Product.TYPES[i].massPerUnit;
       acc.totalVolume += sumValue * (Product.TYPES[i].volumePerUnit || 0);
       return acc;
     }, { totalItems: 0, totalMass: 0, totalVolume: 0 });
-  }, [items]);
+  }, [items, isRemaining]);
 
   return (
     <IngredientsList
       columns={columns}
+      responsive={responsive}
       hasSummary={!hideTotals}
       theming={theming}
       isSelected={reactBool(onClick)}
@@ -4121,11 +4169,12 @@ export const ResourceGridSectionInner = ({
               <ResourceRequirement
                 key={item.i}
                 isGathering={isGathering}
+                isRemaining={isRemaining}
                 item={item}
                 resource={Product.TYPES[item.i]}
                 noStyles={noCellStyles}
                 size="96px"
-                tooltipContainer="actionDialogTooltip" />
+                tooltipContainer={tooltipContainer} />
             ))}
             {Array.from({ length: Math.max(0, minCells - items.length) }).map((_, i) => (
               <EmptyResourceImage key={i} noIcon outlineColor="transparent" style={{ background: 'rgba(0, 0, 0, 0.25)' }} />
@@ -4137,7 +4186,7 @@ export const ResourceGridSectionInner = ({
             )}
             {!hideTotals && !errorMessage && (
               <IngredientSummary theming={theming}>
-                <span>{theming === 'warning' ? 'Total Requirements:' : 'Total Transfer:'}</span>
+                <span>{summaryLabel || (theming === 'warning' ? 'Total Requirements:' : 'Total Transfer:')}</span>
                 <span>{formatMass(totalMass)} | {formatVolume(totalVolume)}</span>
               </IngredientSummary>
             )}
@@ -4166,8 +4215,8 @@ export const ResourceGridSectionInner = ({
   );
 };
 
-const ResourceGridSection = ({ label, sectionProps = {}, ...props }) => (
-  <Section style={{ marginBottom: props.marginBottom === undefined ? 25 : props.marginBottom }}>
+export const ResourceGridSection = ({ label, sectionProps = {}, ...props }) => (
+  <Section style={{ marginBottom: props.marginBottom === undefined ? 25 : props.marginBottom, width: props.responsive ? '100%' : undefined }}>
     <SectionTitle>{label}</SectionTitle>
     <SectionBody {...sectionProps}>
       <ResourceGridSectionInner {...props} />

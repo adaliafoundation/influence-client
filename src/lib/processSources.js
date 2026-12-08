@@ -22,14 +22,15 @@ export const allocateSupplies = (requirements, inventories) => {
   const remaining = new Map(requirements.map(item => [item.product, item.amount]));
   const sources = [];
   const keys = new Set();
-  for (const { inventory, slot, contents } of inventories) {
+  for (const { inventory, slot, contents, items: selectedItems } of inventories) {
     const key = `${inventory.label}:${inventory.id}:${slot}`;
     if (keys.has(key)) throw new Error('This inventory is already selected.');
     keys.add(key);
     const stock = new Map(contents.map(item => [Number(item.product), item.amount]));
+    const selected = selectedItems && new Map(selectedItems.map(item => [Number(item.product), item.amount]));
     const items = [];
     for (const [product, needed] of remaining) {
-      const amount = Math.min(needed, stock.get(product) || 0);
+      const amount = Math.min(needed, stock.get(product) || 0, selected ? selected.get(product) || 0 : Infinity);
       if (amount > 0) {
         items.push({ product, amount });
         remaining.set(product, needed - amount);
@@ -38,6 +39,5 @@ export const allocateSupplies = (requirements, inventories) => {
     if (items.length) sources.push({ inventory, slot, items });
   }
   const missing = [...remaining].filter(([, amount]) => amount > 0).map(([product, amount]) => ({ product, amount }));
-  if (requirements.length && !missing.length) SourceAllocation.validate(sources, requirements);
   return { sources, missing };
 };

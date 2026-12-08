@@ -57,8 +57,8 @@ const LottieOverlayTexture = ({ animation, isPaused = false, size = '100%' }) =>
 export const AnimatedStripes = (props) => <LottieOverlayTexture animation={MovingStripesSquare} {...props} />;
 
 export const ResourceThumbnailWrapper = styled.div`
-  border: 1px solid;
-  ${p => p.theme.clipCorner(10)};
+  border: ${p => p.$borderless ? 'none' : '1px solid'};
+  ${p => !p.$borderless && p.theme.clipCorner(10)};
   ${p => !p.disabled && `
     ${p.onClick && `cursor: ${p.theme.cursors.active};`}
     &:hover {
@@ -71,11 +71,11 @@ export const ResourceThumbnailWrapper = styled.div`
     }
   `}
   height: ${p => p.size || defaultSize};
-  padding: 2px;
+  padding: ${p => p.$borderless ? 0 : 2}px;
   position: relative;
   width: ${p => p.size || defaultSize};
   ${p => `
-    background-color: ${p.backgroundColor || 'black'}};
+    background-color: ${p.backgroundColor || (p.$borderless ? 'transparent' : 'black')};
     border-color: ${p.outlineColor || defaultBorderColor};
     color: ${p.outlineColor || defaultBorderColor};
     ${p.badgeColor && p.hasDenominator ? `${ResourceBadge} { &:before { color: ${p.badgeColor} !important; } }` : ''}
@@ -236,6 +236,7 @@ const Menu = ({ children }) => {
 // TODO: this component is functionally overloaded... create more components so not trying to use in so many different ways
  const ResourceThumbnail = ({
   backgroundColor,
+  borderless = false,
   badge,
   badgeColor,
   badgeDenominator,
@@ -269,6 +270,7 @@ const Menu = ({ children }) => {
   const spriteStyle = getProductSpriteStyle(resource.i);
   return (
     <ResourceThumbnailWrapper
+      $borderless={borderless}
       backgroundColor={backgroundColor}
       badgeColor={badgeColor}
       size={size}
@@ -279,7 +281,7 @@ const Menu = ({ children }) => {
       {...tooltipProps}>
       {underlay}
       <ResourceImage contain={props.contain} style={spriteStyle || undefined} />
-      <ClipCorner dimension={10} color={outlineColor || defaultBorderColor} />
+      {!borderless && <ClipCorner dimension={10} color={outlineColor || defaultBorderColor} />}
       {badge !== undefined && <ResourceBadge badge={badge} badgeDenominator={badgeDenominator} />}
       {iconBadge !== undefined && <ThumbnailIconBadge iconBadgeCorner={iconBadgeCorner} iconBadgeColor={iconBadgeColor}>{iconBadge}</ThumbnailIconBadge>}
       {progress !== undefined && <ResourceProgress progress={progress} />}
