@@ -30,6 +30,8 @@ FROM node:22.23.5-trixie-slim@sha256:f0960f8dc047f358e3fb428f36ccba21732194fa5f0
 WORKDIR /app
 ENV NODE_ENV=production
 ENV REQUIRE_RUNTIME_CONFIG=true
+# Refresh OS security packages for each release revision instead of reusing an older apt layer.
+ARG IMAGE_REVISION=local
 RUN apt-get update \
   && apt-get install -y --no-install-recommends --only-upgrade \
     apt libapt-pkg7.0 \
@@ -37,7 +39,6 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && rm -rf /usr/local/lib/node_modules/npm /opt/yarn-* \
   && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/yarn /usr/local/bin/yarnpkg /usr/local/bin/corepack
-ARG IMAGE_REVISION=local
 ENV IMAGE_REVISION=$IMAGE_REVISION
 COPY --from=build /app/build ./build
 COPY --from=build /app/server.built.js ./server.built.js
