@@ -3,7 +3,10 @@ const { test, expect } = require('@playwright/test');
 test('boots the release bundle with operator configuration and no optional accounts', async ({ page }) => {
   const network = require(`../../src/appConfig/${process.env.EXPECTED_CONFIG_ENV}.json`);
   const errors = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+    console.error('Release bundle error:', error.stack || error.message);
+  });
   await page.route('https://**.example.invalid/**', async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.includes('/constants')) {

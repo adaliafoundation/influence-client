@@ -29,10 +29,6 @@ import { ActionDialogHeader, ActionDialogBody, ActionDialogFooter, FlexSection, 
   InventorySelectionDialog, ResourceGridSection, Section, SectionTitle, WarningAlert, SwayInputBlockInner,
   getBuildingRequirements, formatMass, formatVolume, formatResourceAmount, formatSurfaceDistance, formatTimeRequirements } from './components';
 
-const SourceButton = styled(Button)`
-  max-width: 320px;
-  margin-top: 12px;
-`;
 const Shipment = styled(AssetBlock)`
   margin-bottom: 12px;
   padding: 12px;
@@ -196,7 +192,7 @@ export function ShipmentPlanner({ asteroid, initialOrigin, initialDestination, c
               onChange={value => setPrices(current => ({ ...current, [key]: value }))} />}
           </Shipment>;
         })}
-        <SourceButton disabled={!destinationInventory || submission.busy} onClick={() => setSourcePickerOpen(true)}><TransferToSiteIcon /> <span>Choose inventories &amp; items</span></SourceButton>
+        <Button style={{ maxWidth: 320, marginTop: 12 }} disabled={!destinationInventory || submission.busy} onClick={() => setSourcePickerOpen(true)}><TransferToSiteIcon /> <span>Choose inventories &amp; items</span></Button>
         <RouteStats><span>Total cargo {formatMass(review.totals.mass)} | {formatVolume(review.totals.volume)}</span></RouteStats>
         {review.proposal && <WarningAlert severity="warning"><div>Each shipment requires acceptance by a crew permitted to add products at the destination.</div></WarningAlert>}
         {review.error && <WarningAlert><div>{review.error}</div></WarningAlert>}
